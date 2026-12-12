@@ -444,6 +444,10 @@ Drupal CMS ships modules (Tagify, for one) that load front-end libraries from pu
 
 The package is released to npmjs.com as [`@webship-js/drupal-cms-steps`](https://www.npmjs.com/package/@webship-js/drupal-cms-steps). Development happens in this repository, on the `2.0.x` branch.
 
+## Sponsor
+
+Webship-js, its step packs, Webship Workspace and its plugins are free and open source. If they help your team, please [sponsor Webship](https://webship.co/sponsor). Sponsorship keeps them working with every new release of the platforms they test.
+
 ## License
 
 [MIT](LICENSE) © Webship.co
