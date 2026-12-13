@@ -390,6 +390,8 @@ More examples that run: `tests/features/*.feature` in this repository (they ship
 
 This repository is a working webship-js project. Its features run against a **real Drupal CMS 2.x site managed by [DDEV](https://ddev.com/)**, installed without the browser by `drush site:install drupal_cms_installer` with the Starter site template. The template installs Drupal Canvas, the Utility page content type with the Basic editorial workflow, the dashboard, the Navigation sidebar and the top bar, and the starter content (a published Canvas page, "Home", and an unpublished draft, "Privacy policy"). The install script adds the two accounts of the users registry, switches the consent manager to its notice with one optional service, and turns the telemetry prompt off.
 
+CI runs every lane on each Drupal CMS release line that a supported Drupal core version runs: Drupal CMS 2.2 on core ~11.4.0 and Drupal CMS 2.3 on core ~11.5.0, the same features on both. No Drupal CMS release supports core ~12.0.0 yet; its lane comes with the first one that does. Install a given line with `ddev composer create-project "drupal/cms:~2.2.0"`.
+
 | Area | Feature files |
 | --- | --- |
 | Site templates, add-ons and recipes | `site-template-starter`, `site-template-blank`, `add-ons`, `recipes` (each scenario states the template or recipe it needs and is skipped elsewhere) |

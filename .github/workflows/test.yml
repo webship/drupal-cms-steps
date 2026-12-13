@@ -35,13 +35,22 @@ env:
 
 jobs:
   cucumber:
-    name: ${{ matrix.name }}
+    name: Drupal CMS ${{ matrix.cms }} (core ${{ matrix.core }}), ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
+        # The Drupal CMS releases that run on each supported core version:
+        # 2.2 requires core ~11.4, 2.3 requires core ~11.5. No Drupal CMS
+        # release supports core 12 yet; its lane comes with the first one.
+        cms: ['2.2', '2.3']
+        name: ['Starter site template', 'Starter with the Forms and Search recipes', 'Blank site template']
         include:
+          - cms: '2.2'
+            core: '11.4'
+          - cms: '2.3'
+            core: '11.5'
           # The default: the Starter site template as the installer applies it.
           - name: Starter site template
             template: drupal_cms_starter
@@ -82,10 +91,10 @@ jobs:
         with:
           ddevDir: drupal
 
-      - name: Scaffold the Drupal CMS codebase
+      - name: Scaffold the Drupal CMS ${{ matrix.cms }} codebase
         working-directory: drupal
         run: |
-          ddev composer create-project drupal/cms --no-interaction --no-progress
+          ddev composer create-project "drupal/cms:~${{ matrix.cms }}.0" --no-interaction --no-progress
           # The drupal/cms template scaffolds its own .ddev/config.yaml (no
           # project name, a DDEV version constraint). Put this project's name
           # back so the site keeps answering at $LAUNCH_URL, and drop the
@@ -137,7 +146,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cucumber-report-${{ strategy.job-index }}
+          name: cucumber-report-cms-${{ matrix.cms }}-${{ strategy.job-index }}
           path: |
             tests/reports/
             screenshots/
