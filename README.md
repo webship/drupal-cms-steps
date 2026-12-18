@@ -4,6 +4,10 @@
 
 [![Test](https://github.com/webship/drupal-cms-steps/actions/workflows/test.yml/badge.svg)](https://github.com/webship/drupal-cms-steps/actions/workflows/test.yml)
 
+<!-- links:start -->
+**Links:** [npm](https://www.npmjs.com/package/@webship-js/drupal-cms-steps) · [GitHub](https://github.com/webship/drupal-cms-steps) · [Issues](https://github.com/webship/drupal-cms-steps/issues) · [Releases](https://github.com/webship/drupal-cms-steps/releases) · [Docs](https://webship.co/docs/webship-js/2.0.x/drupal-cms-step-definitions) · [Webship-js](https://webship.co/docs/webship-js/2.0.x)
+<!-- links:end -->
+
 Cucumber step definitions for [Drupal CMS](https://www.drupal.org/about/drupal-cms), a plugin for [webship-js](https://www.npmjs.com/package/webship-js) (Playwright and Cucumber). `@webship-js/drupal-cms-steps` covers what Drupal CMS adds to a Drupal core site: logging in with an email address, the dashboard, the Gin administration theme, **Drupal Canvas** (the editor and its authoring API), the trash, the consent manager (Klaro), the recommended add-ons of Project Browser, the Forms and Search recipes, scheduling, the editorial workflow and redirects, and the site template a site was installed from.
 
 It builds on [`@webship-js/drupal-core-steps`](https://www.npmjs.com/package/@webship-js/drupal-core-steps) and loads it: login by user handle, named administration pages, status messages, page titles, listings and their operations, the rich text editor, the media library, access control, the Navigation sidebar and the top bar, content moderation, meta tags and the accessibility audit come from the core pack and from webship-js. This pack never repeats a step either of them provides.
@@ -204,6 +208,20 @@ module.exports = {
 ```
 
 A project that also lists the glob of the core pack keeps working as long as npm installed one copy of it (Node.js loads a file once). When the project pins another version of `@webship-js/drupal-core-steps` than this pack asks for, npm puts a second copy under `node_modules/@webship-js/drupal-cms-steps/node_modules/`, both copies register their steps, and every core step becomes ambiguous. `npm ls @webship-js/drupal-core-steps` shows the copies: drop the core pack's glob from `cucumber.js` (this pack loads the copy it needs), or align the versions. Run `npx cucumber-js --dry-run` once after the sources are in place: it reports every undefined or ambiguous step before a browser opens.
+
+In the [Webship Workspace](https://webship.co/docs/webship-workspace/1.0.x) (container-based, DDEV by default), the [`@webship.co/workspace-drupal-cms`](https://webship.co/docs/webship-workspace/1.0.x/plugins/drupal-cms) plugin builds a site and wires this pack into its tests: see [its Install section](https://github.com/webship/workspace-drupal-cms#install).
+
+## Users and roles
+
+The accounts this suite signs in as, each with a real role of Drupal CMS (the build makes them with its own tools).
+
+| User | Role in Drupal CMS | What they can do |
+| --- | --- | --- |
+| `administrator` | administrator | Everything |
+| `content_editor` | content_editor | Creates, edits and publishes content and media |
+| `authenticated` | (authenticated, no role) | Own account only |
+
+Roles as Drupal CMS documents them: https://project.pages.drupalcode.org/drupal_cms/
 
 ## Test users
 
