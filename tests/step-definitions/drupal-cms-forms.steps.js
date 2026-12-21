@@ -10,14 +10,20 @@
 // generic step covers: the spam protection, the confirmation, the results.
 
 const { When, Then } = require('@cucumber/cucumber');
-const { waitForPageLoad, smartSettle, friendly } = require('webship-js/tests/step-definitions/webship');
 const {
-  WAIT_TIMEOUT,
+  waitForPageLoad,
+  waitBudget,
+  waitOut,
+  ifShown,
+  setChecked,
+  isTimeout,
+} = require('webship-js/tests/step-definitions/webship');
+const {
   budget,
   navigate,
-  assertPresence,
-  robustClick,
+  fail,
 } = require('@webship-js/drupal-core-steps/tests/step-definitions/drupal-helpers');
+const { escapeRegex, readTexts, regionText, press, waitOrFail } = require('./drupal-cms-helpers');
 
 const FORMS = {
   webform: 'form.webform-submission-form',
@@ -35,19 +41,13 @@ const FORMS = {
  */
 async function webformRow(world, title) {
   await navigate(world, '/admin/structure/webform');
-  const escaped = title.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const link = world.page.locator('td a').filter({ hasText: new RegExp(`^\\s*${escaped}\\s*$`) });
+  const link = world.page.locator('td a').filter({ hasText: new RegExp(`^\\s*${escapeRegex(title.trim())}\\s*$`) });
   const row = world.page.locator('table tbody tr').filter({ has: link }).first();
-  try {
-    await row.waitFor({ state: 'visible', timeout: 15000 });
-  } catch (error) {
-    const titles = await world.page.locator('table tbody tr td:nth-child(2)').allInnerTexts().catch(() => []);
-    throw friendly({
-      message: `The Webforms overview lists no "${title}" form.`,
-      cause: `${world.page.url()} lists: ${titles.map((s) => s.trim()).filter(Boolean).join(', ') || 'nothing'}`,
-      hint: 'Log in first as a user who may administer webforms; the Forms recipe must be applied.',
-    });
-  }
+  await waitOrFail(world, row, 'visible', waitBudget(world, 'step'), {
+    message: `The Webforms overview lists no "${title}" form.`,
+    found: async () => `the overview lists: ${(await readTexts(world.page.locator('table tbody tr td:nth-child(2)'))).join(', ') || 'nothing'}`,
+    hint: 'log in first as a user who may administer webforms, Given I am a logged in user with the "admin" user; the Forms recipe must be applied.',
+  });
   return row;
 }
 
@@ -58,10 +58,9 @@ async function webformRow(world, title) {
  * no outside service is called. It needs the HTTPS address of the site,
  * because browsers offer the Web Crypto API only in a secure context. The
  * step then waits out the minimum time Honeypot wants between the page load
- * and the submission (5 seconds on Drupal CMS;
- * `worldParameters.formTimeLimit` in seconds for another value, 0 for a
- * site without Honeypot's time limit). A form without the widget only gets
- * the time limit.
+ * and the submission (`worldParameters.formTimeLimit` in seconds, 5 on
+ * Drupal CMS, 0 for a site without Honeypot's time limit): the one delay the
+ * site itself requires. A form without the widget only gets the time limit.
  *
  * Example #1: When I pass the spam protection of the form
  * Example #2: And I pass the spam protection of the form
@@ -70,38 +69,35 @@ async function webformRow(world, title) {
  * Example #5: Given I pass the spam protection of the form
  *
  */
-When(/^(I |we )*pass the spam protection of the form$/, { timeout: 120000 }, async function (pronounCase) {
+When(/^(?:I |we )*pass the spam protection of the form$/, async function () {
   const widget = this.page.locator(FORMS.altcha).first();
-  if (await widget.count()) {
-    const box = widget.locator('input[type="checkbox"]').first();
+  const verified = widget.locator('.altcha[data-state="verified"]');
+  await ifShown(widget.locator('input[type="checkbox"]').first(), this, async (box) => {
     // The proof of work needs the Web Crypto API, which a browser offers only
     // in a secure context (HTTPS, or localhost).
     if (!(await this.page.evaluate(() => window.isSecureContext && Boolean(window.crypto && window.crypto.subtle)))) {
-      throw friendly({
+      throw fail(this, {
         message: 'The "I\'m not a robot" check of the form cannot run on this address.',
-        cause: `${this.page.url()} is not a secure context, so the browser has no Web Crypto API for the proof of work`,
-        hint: 'Run the suite against the HTTPS address of the site (LAUNCH_URL=https://...).',
+        cause: 'the page is not a secure context, so the browser has no Web Crypto API for the proof of work',
+        hint: 'run the suite against the HTTPS address of the site (LAUNCH_URL=https://...).',
       });
     }
-    try {
-      await box.waitFor({ state: 'visible', timeout: 15000 });
-      if (!(await widget.locator('.altcha[data-state="verified"]').count())) await box.click();
-      await widget.locator('.altcha[data-state="verified"]').waitFor({ state: 'attached', timeout: 60000 });
-    } catch (error) {
-      const state = await widget.locator('.altcha').getAttribute('data-state', { timeout: 1000 }).catch(() => 'unknown');
-      throw friendly({
-        message: 'The "I\'m not a robot" check of the form did not reach "verified".',
-        cause: `the widget is "${state}"`,
-        hint: 'The widget fetches its challenge from the site (/altcha/v1/challenge); check that the request is answered.',
-      });
-    }
-  }
-  const configured = this.parameters && this.parameters.formTimeLimit;
-  const limit = Number.isFinite(Number(configured)) && configured !== undefined && configured !== null && configured !== '' ? Number(configured) : 5;
-  if (limit > 0) {
-    // Wait until the page is old enough, measured in the page itself.
-    await this.page.waitForFunction((ms) => performance.now() >= ms, (limit + 1) * 1000, { timeout: (limit + 30) * 1000, polling: 250 });
-  }
+    // The widget is shown: it is verified already, or it waits for the tick.
+    if (!(await verified.count())) await press(this, box, 'I\'m not a robot');
+    await waitOrFail(this, verified, 'attached', waitBudget(this, 'page'), {
+      message: 'The "I\'m not a robot" check of the form did not reach "verified".',
+      found: async () => `the widget is "${await widget.locator('.altcha').getAttribute('data-state')}"`,
+      hint: 'the widget fetches its challenge from the site (/altcha/v1/challenge); check that the request is answered.',
+    });
+  });
+  const configured = this.parameters ? this.parameters.formTimeLimit : undefined;
+  const limit = configured !== undefined && configured !== null && configured !== '' && Number.isFinite(Number(configured)) ? Number(configured) : 5;
+  if (limit <= 0) return;
+  // Honeypot compares whole seconds on the server: the page must be older
+  // than the limit by one more second. Only the time still missing is waited.
+  const age = await this.page.evaluate(() => performance.now());
+  const missing = Math.ceil((limit + 1) * 1000 - age);
+  if (missing > 0) await waitOut(this, missing, 'the form time limit (worldParameters.formTimeLimit)');
 });
 
 /**
@@ -115,22 +111,21 @@ When(/^(I |we )*pass the spam protection of the form$/, { timeout: 120000 }, asy
  * Example #5: Then we should not see the form confirmation "Thanks"
  *
  */
-Then(/^(I |we )*should( not)* see the form confirmation(?: "([^"]*)")?$/, async function (pronounCase, notCase, text) {
+Then(/^(?:I |we )*should( not)* see the form confirmation(?: "([^"]*)")?$/, async function (notCase, text) {
   let confirmation = this.page.locator(FORMS.confirmation);
   if (text !== undefined && text !== null) confirmation = confirmation.filter({ hasText: text });
-  try {
-    await confirmation.first().waitFor({ state: notCase ? 'hidden' : 'visible', timeout: WAIT_TIMEOUT });
-  } catch (error) {
-    const shown = ((await this.page.locator(FORMS.confirmation).first().innerText({ timeout: 1000 }).catch(() => '')) || '').replace(/\s+/g, ' ').trim();
-    const messages = ((await this.page.locator('[data-drupal-messages], .messages').first().innerText({ timeout: 1000 }).catch(() => '')) || '').replace(/\s+/g, ' ').trim();
-    throw friendly({
-      message: notCase
-        ? 'The form confirmation is on screen, which was not expected.'
-        : `The form confirmation${text ? ` "${text}"` : ''} is not on screen.`,
-      cause: shown ? `the confirmation reads "${shown}"` : (messages ? `the page says "${messages}"` : `no confirmation on ${this.page.url()}`),
-      hint: 'A submission sent too fast or without the spam protection is refused: use "I pass the spam protection of the form" before the submit.',
-    });
-  }
+  await waitOrFail(this, confirmation.first(), notCase ? 'hidden' : 'visible', waitBudget(this, 'page'), {
+    message: notCase
+      ? 'The form confirmation is on screen, which was not expected.'
+      : `The form confirmation${text ? ` "${text}"` : ''} is not on screen.`,
+    found: async () => {
+      const shown = await readTexts(this.page.locator(FORMS.confirmation).first());
+      if (shown.length) return `the confirmation reads "${shown.join(' ')}"`;
+      const messages = await readTexts(this.page.locator('[data-drupal-messages], .messages').first());
+      return messages.length ? `the page says "${messages.join(' ')}"` : 'no confirmation';
+    },
+    hint: 'a submission sent too fast or without the spam protection is refused: When I pass the spam protection of the form, before the submit.',
+  });
 });
 
 /**
@@ -147,15 +142,18 @@ Then(/^(I |we )*should( not)* see the form confirmation(?: "([^"]*)")?$/, async 
  */
 Then(/^the "([^"]*)" form should have (at least )?(\d+) submissions?$/, async function (title, atLeast, expected) {
   const row = await webformRow(this, title);
-  const head = await this.page.locator('table thead').first().locator('th').allInnerTexts();
-  const column = head.findIndex((h) => /^\s*Results/i.test(h));
+  // Every header cell counts, the empty ones too, so the index is the column's.
+  const head = (await this.page.locator('table thead').first().locator('th').allInnerTexts()).map((h) => h.trim());
+  const column = head.findIndex((h) => /^Results/i.test(h));
   const cell = column >= 0 ? row.locator('td').nth(column) : row.locator('a[href*="/results/submissions"]').first();
-  const count = parseInt((((await cell.innerText()) || '').match(/\d+/) || ['0'])[0], 10);
+  const count = parseInt(((await cell.innerText({ timeout: waitBudget(this, 'lookup') })).match(/\d+/) || ['0'])[0], 10);
   const want = parseInt(expected, 10);
-  if (!(atLeast ? count >= want : count === want)) throw friendly({
-message: `Expected the "${title}" form to have ${atLeast ? 'at least ' : ''}${want} submission(s).`,
-cause: `the Webforms overview counts ${count}`,
-});
+  if (atLeast ? count >= want : count === want) return;
+  throw fail(this, {
+    message: `Expected the "${title}" form to have ${atLeast ? 'at least ' : ''}${want} submission(s).`,
+    cause: `the Webforms overview counts ${count}`,
+    hint: count > want ? `clear them first: When I clear the submissions of the "${title}" form` : 'a submission the spam protection refused is not counted.',
+  });
 });
 
 /**
@@ -170,22 +168,26 @@ cause: `the Webforms overview counts ${count}`,
  * Example #5: Then I clear the submissions of the "Contact" form
  *
  */
-When(/^(I |we )*clear the submissions of the "([^"]*)" form$/, async function (pronounCase, title) {
+When(/^(?:I |we )*clear the submissions of the "([^"]*)" form$/, async function (title) {
   const row = await webformRow(this, title);
-  const results = await row.locator('a[href*="/results/submissions"]').first().getAttribute('href');
+  const results = await row.locator('a[href*="/results/submissions"]').first().getAttribute('href', { timeout: waitBudget(this, 'lookup') });
   await navigate(this, results.replace(/\/results\/submissions.*$/, '/results/clear'));
   const confirm = this.page.locator('form#webform-results-clear input[name="confirm"], form.webform-results-clear-form input[name="confirm"]').first();
+  await waitOrFail(this, confirm, 'visible', waitBudget(this, 'step'), {
+    message: `The "Clear" page of the "${title}" form did not open.`,
+    found: async () => `the page shows ${await regionText(this.page.locator('h1').first())}`,
+    hint: 'a user who may not delete submissions gets no "Clear" page.',
+  });
+  await setChecked(confirm, true, { timeout: waitBudget(this, 'lookup') });
+  await press(this, this.page.locator('[data-drupal-selector="gin-sticky-edit-submit"], form#webform-results-clear #edit-submit').first(), 'Clear');
   try {
-    await confirm.waitFor({ state: 'visible', timeout: 15000 });
-    await confirm.check();
-    await Promise.all([
-      this.page.waitForURL((url) => !/\/results\/clear/.test(url.pathname), { timeout: WAIT_TIMEOUT }),
-      robustClick(this.page.locator('[data-drupal-selector="gin-sticky-edit-submit"], form#webform-results-clear #edit-submit').first()),
-    ]);
+    await this.page.waitForURL((url) => !/\/results\/clear/.test(url.pathname), { timeout: waitBudget(this, 'page') });
   } catch (error) {
-    throw friendly({
-      message: `Could not clear the submissions of the "${title}" form.`,
-      cause: error,
+    if (!isTimeout(error)) throw fail(this, { message: `Could not clear the submissions of the "${title}" form.`, cause: error, hint: 'the page closed during the confirmation.' });
+    throw fail(this, {
+      message: `The submissions of the "${title}" form were not cleared.`,
+      cause: `the page says ${await regionText(this.page.locator('[data-drupal-messages], .messages').first())}`,
+      hint: 'the confirmation needs its box ticked.',
     });
   }
   await waitForPageLoad(this.page, budget(this));

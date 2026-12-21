@@ -3,36 +3,59 @@
 // The trash of Drupal CMS (the Trash module).
 //
 // Deleting content in Drupal CMS does not remove it: a deleted Utility page
-// or Canvas page moves to the trash, where it can be restored or purged.
+// or builder page moves to the trash, where it can be restored or purged.
 // The trash has one listing per kind of content: `/admin/content/trash` for
-// content items and `/admin/content/trash/canvas_page` for Canvas pages. A
-// page in the trash keeps its URL alias, so Canvas refuses to publish another
-// page at that alias until the first one is purged.
+// content items and `/admin/content/trash/canvas_page` for builder pages. A
+// page in the trash keeps its URL alias, so the page builder refuses to
+// publish another page at that alias until the first one is purged.
 //
 // Every step needs a logged in user who may use the trash (the administrator).
+// Up to 2.2.8 the builder pages trash was "the Canvas pages trash"; the old
+// phrases still work until 2.4.0, see ./drupal-cms-deprecated.js.
 
-const { Given, When, Then } = require('@cucumber/cucumber');
-const { waitForPageLoad, friendly } = require('webship-js/tests/step-definitions/webship');
+const { Given, When, Then } = require('./drupal-cms-deprecated').steps;
+const { waitForPageLoad, waitBudget, isTimeout } = require('webship-js/tests/step-definitions/webship');
 const {
-  WAIT_TIMEOUT,
   budget,
   navigate,
-  robustClick,
+  fail,
 } = require('@webship-js/drupal-core-steps/tests/step-definitions/drupal-helpers');
+const { escapeRegex, collapse, regionText, press, waitOrFail } = require('./drupal-cms-helpers');
 
 const TRASH_PATHS = {
   content: '/admin/content/trash',
-  'canvas page': '/admin/content/trash/canvas_page',
+  'builder page': '/admin/content/trash/canvas_page',
 };
+
+/**
+ * Whether a step phrase names the builder pages trash ("builder pages",
+ * and the deprecated "Canvas pages").
+ *
+ * @param {string} kind
+ * @returns {boolean}
+ */
+function isBuilderPages(kind) {
+  return /builder|canvas/i.test(kind);
+}
 
 /**
  * The trash listing a step phrase names.
  *
- * @param {string} kind - "content", "Canvas page" or "Canvas pages".
+ * @param {string} kind - "content", "builder page" or "builder pages".
  * @returns {string}
  */
 function trashPath(kind) {
-  return /canvas/i.test(kind) ? TRASH_PATHS['canvas page'] : TRASH_PATHS.content;
+  return isBuilderPages(kind) ? TRASH_PATHS['builder page'] : TRASH_PATHS.content;
+}
+
+/**
+ * The name of a trash listing, for a message.
+ *
+ * @param {string} kind
+ * @returns {string}
+ */
+function trashName(kind) {
+  return isBuilderPages(kind) ? 'builder pages' : 'content';
 }
 
 /**
@@ -44,17 +67,11 @@ function trashPath(kind) {
  */
 async function openTrash(world, kind) {
   await navigate(world, trashPath(kind));
-  const heading = world.page.locator('h1').filter({ hasText: /^\s*Trash\s*$/ }).first();
-  try {
-    await heading.waitFor({ state: 'visible', timeout: 15000 });
-  } catch (error) {
-    const title = ((await world.page.locator('h1').first().innerText({ timeout: 1000 }).catch(() => '')) || '').trim();
-    throw friendly({
-      message: `The ${/canvas/i.test(kind) ? 'Canvas pages' : 'content'} trash did not open.`,
-      cause: `${world.page.url()} shows "${title}"`,
-      hint: 'Log in first as a user who may use the trash; the trash module must be installed.',
-    });
-  }
+  await waitOrFail(world, world.page.locator('h1').filter({ hasText: /^\s*Trash\s*$/ }).first(), 'visible', waitBudget(world, 'step'), {
+    message: `The ${trashName(kind)} trash did not open.`,
+    found: async () => `the page shows ${await regionText(world.page.locator('h1').first())}`,
+    hint: 'log in first as a user who may use the trash, Given I am a logged in user with the "admin" user; the trash module must be installed.',
+  });
 }
 
 /**
@@ -66,8 +83,7 @@ async function openTrash(world, kind) {
  * @returns {import('playwright').Locator}
  */
 function trashRows(page, title) {
-  const escaped = title.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const cell = page.locator('td').filter({ hasText: new RegExp(`^\\s*${escaped}(\\s*\\(\\d+\\))?\\s*$`) });
+  const cell = page.locator('td').filter({ hasText: new RegExp(`^\\s*${escapeRegex(title.trim())}(\\s*\\(\\d+\\))?\\s*$`) });
   return page.locator('table tbody tr').filter({ has: cell });
 }
 
@@ -86,17 +102,17 @@ async function trashTitles(page) {
 
 /**
  * Open the trash: the listing of deleted content items
- * (`/admin/content/trash`), or the listing of deleted Canvas pages
+ * (`/admin/content/trash`), or the listing of deleted builder pages
  * (`/admin/content/trash/canvas_page`).
  *
  * Example #1: Given I am on the content trash
- * Example #2: Given I am on the Canvas pages trash
+ * Example #2: Given I am on the builder pages trash
  * Example #3: And we are on the content trash page
- * Example #4: Given I am on the Canvas page trash
- * Example #5: And we are on the Canvas pages trash page
+ * Example #4: Given I am on the builder page trash
+ * Example #5: And we are on the builder pages trash page
  *
  */
-Given(/^(I am |we are )*on the (content|Canvas pages?) trash(?: page)?$/, async function (pronounCase, kind) {
+Given(/^(?:I am |we are )*on the (content|builder pages?) trash(?: page)?$/, async function (kind) {
   await openTrash(this, kind);
 });
 
@@ -105,81 +121,90 @@ Given(/^(I am |we are )*on the (content|Canvas pages?) trash(?: page)?$/, async 
  * step opens the listing itself, so it can follow a delete directly.
  *
  * Example #1: Then the content trash should hold "Old page"
- * Example #2: And the Canvas pages trash should hold "Landing"
+ * Example #2: And the builder pages trash should hold "Landing"
  * Example #3: Then the content trash should not hold "Old page"
- * Example #4: And the Canvas pages trash should not hold "Landing"
- * Example #5: Then the Canvas page trash should hold "Pricing"
+ * Example #4: And the builder pages trash should not hold "Landing"
+ * Example #5: Then the builder page trash should hold "Pricing"
  *
  */
-Then(/^the (content|Canvas pages?) trash should( not)* hold "([^"]*)"$/, async function (kind, notCase, title) {
+Then(/^the (content|builder pages?) trash should( not)* hold "([^"]*)"$/, async function (kind, notCase, title) {
   await openTrash(this, kind);
-  const row = trashRows(this.page, title).first();
-  try {
-    await row.waitFor({ state: notCase ? 'detached' : 'visible', timeout: 10000 });
-  } catch (error) {
-    throw friendly({
-      message: notCase
-        ? `The ${/canvas/i.test(kind) ? 'Canvas pages' : 'content'} trash holds "${title}", which was not expected.`
-        : `The ${/canvas/i.test(kind) ? 'Canvas pages' : 'content'} trash does not hold "${title}".`,
-      cause: `the trash holds: ${await trashTitles(this.page)}`,
-      hint: 'Use the title as the trash prints it, without the number in brackets.',
-    });
-  }
+  await waitOrFail(this, trashRows(this.page, title).first(), notCase ? 'detached' : 'visible', waitBudget(this, 'step'), {
+    message: notCase
+      ? `The ${trashName(kind)} trash holds "${title}", which was not expected.`
+      : `The ${trashName(kind)} trash does not hold "${title}".`,
+    found: async () => `the trash holds: ${await trashTitles(this.page)}`,
+    hint: 'use the title as the trash prints it, without the number in brackets.',
+  });
 });
 
 /**
  * Restore an item from the trash, or purge it (delete it for good, which
  * also frees its URL alias): the step opens the listing, follows the
  * "Restore" or "Purge" operation of the item's row, confirms, and waits for
- * the site's status message. When several deleted items share the title,
- * "purge" removes every one of them and "restore" brings back the most
- * recently deleted.
+ * the confirmation form to send the browser back. When several deleted items
+ * share the title, "purge" removes every one of them and "restore" brings
+ * back the most recently deleted.
  *
  * Example #1: When I purge "Old page" from the content trash
- * Example #2: And I purge "Landing" from the Canvas pages trash
+ * Example #2: And I purge "Landing" from the builder pages trash
  * Example #3: When I restore "Old page" from the content trash
- * Example #4: And we restore "Landing" from the Canvas pages trash
- * Example #5: When we purge "Pricing" from the Canvas page trash
+ * Example #4: And we restore "Landing" from the builder pages trash
+ * Example #5: When we purge "Pricing" from the builder page trash
  *
  */
-When(/^(I |we )*(restore|purge) "([^"]*)" from the (content|Canvas pages?) trash$/, { timeout: 180000 }, async function (pronounCase, action, title, kind) {
+When(/^(?:I |we )*(restore|purge) "([^"]*)" from the (content|builder pages?) trash$/, async function (action, title, kind) {
   const operation = action === 'purge' ? 'Purge' : 'Restore';
   await openTrash(this, kind);
+  // The listing is drawn by the server: once its table is there, so are its rows.
+  await waitOrFail(this, this.page.locator('table').first(), 'attached', waitBudget(this, 'step'), {
+    message: `The ${trashName(kind)} trash shows no listing.`,
+    hint: 'the trash lists what was deleted since the trash module was installed.',
+  });
   if (!(await trashRows(this.page, title).count())) {
-    throw friendly({
-      message: `The ${/canvas/i.test(kind) ? 'Canvas pages' : 'content'} trash does not hold "${title}", so there is nothing to ${action}.`,
+    throw fail(this, {
+      message: `The ${trashName(kind)} trash does not hold "${title}", so there is nothing to ${action}.`,
       cause: `the trash holds: ${await trashTitles(this.page)}`,
+      hint: `delete it first: When I delete the "${title}" builder page`,
     });
   }
   let done = 0;
-  // A purge repeats while a row with the title is left; a restore runs once.
-  while ((await trashRows(this.page, title).count()) && (action === 'purge' || done === 0) && done < 20) {
+  let left = await trashRows(this.page, title).count();
+  // A purge goes on while a row with the title is left; a restore runs once.
+  while (left && (action === 'purge' || done === 0)) {
     const row = trashRows(this.page, title).first();
+    // The operation may sit folded in the row's drop button: its address is read, not clicked.
     const link = row.locator('a').filter({ hasText: new RegExp(`^\\s*${operation}\\s*$`) }).first();
-    const href = await link.getAttribute('href', { timeout: 10000 }).catch(() => null);
-    if (!href) {
-      throw friendly({
-        message: `The trash offers no "${operation}" operation for "${title}".`,
-        cause: `the row reads "${((await row.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim()}"`,
-      });
-    }
-    await navigate(this, href);
+    await waitOrFail(this, link, 'attached', waitBudget(this, 'lookup'), {
+      message: `The trash offers no "${operation}" operation for "${title}".`,
+      found: async () => `the row reads "${collapse(await row.innerText())}"`,
+      hint: 'a user who may not purge or restore sees no such operation.',
+    });
+    await navigate(this, await link.getAttribute('href'));
     const confirm = this.page.locator('form.confirmation #edit-submit, form.confirmation [data-drupal-selector="edit-submit"], [data-drupal-selector="gin-sticky-edit-submit"]').first();
+    await press(this, confirm, operation, { timeout: waitBudget(this, 'page'), hint: `the ${action} asks to confirm it on a form of its own.` });
     try {
-      await confirm.waitFor({ state: 'attached', timeout: WAIT_TIMEOUT });
-      await Promise.all([
-        this.page.waitForURL((url) => !/\/(purge|restore)(\?|$)/.test(url.pathname + url.search), { timeout: WAIT_TIMEOUT }),
-        robustClick(confirm),
-      ]);
+      await this.page.waitForURL((url) => !/\/(purge|restore)(\?|$)/.test(url.pathname + url.search), { timeout: waitBudget(this, 'page') });
     } catch (error) {
-      throw friendly({
-        message: `Could not confirm the ${action} of "${title}".`,
-        cause: error,
+      if (!isTimeout(error)) throw fail(this, { message: `Could not confirm the ${action} of "${title}".`, cause: error, hint: 'the page closed during the confirmation.' });
+      throw fail(this, {
+        message: `The ${action} of "${title}" was not confirmed.`,
+        cause: `the page says ${await regionText(this.page.locator('[data-drupal-messages], .messages').first())}`,
+        hint: 'the confirmation form names what it refused.',
       });
     }
     await waitForPageLoad(this.page, budget(this));
-    done++;
+    done += 1;
     await openTrash(this, kind);
+    const now = await trashRows(this.page, title).count();
+    if (now >= left) {
+      throw fail(this, {
+        message: `The ${action} of "${title}" left it in the ${trashName(kind)} trash.`,
+        cause: `the trash holds: ${await trashTitles(this.page)}`,
+        hint: 'the confirmation went through but the item stayed; check the site\'s log.',
+      });
+    }
+    left = now;
   }
 });
 

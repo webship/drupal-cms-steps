@@ -19,10 +19,10 @@ Feature: Home page
     Then the response status code should be 200
     And I should be on the front page
 
-  Scenario: The home page is a Canvas page
+  Scenario: The home page is a builder page
     Given I am a logged in user with the "admin" user
-    Then the "Home" Canvas page should exist
-    When I visit the "Home" Canvas page
+    Then the "Home" builder page should exist
+    When I visit the "Home" builder page
     Then I should be on the front page
 
   @mobile

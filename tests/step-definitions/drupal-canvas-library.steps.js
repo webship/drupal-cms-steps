@@ -1,38 +1,57 @@
 'use strict';
 
-// Drupal Canvas: patterns, templates and media.
+// The page builder: patterns, templates and media.
 //
 // A pattern is a component (with what it holds) saved to the Library under a
-// name, to be inserted again on any page. A template is what Canvas renders
-// around or instead of a page: a content template for the items of a content
-// type, a page template for the regions of the theme. Media reaches a
-// component through Drupal's media library, which Canvas opens from the
-// component's settings form ("Add media"), the same dialog a content form
-// uses.
+// name, to be inserted again on any page. A template is what the page builder
+// renders around or instead of a page: a content template for the items of a
+// content type, a page template for the regions of the theme. Media reaches a
+// component through Drupal's media library, which the page builder opens from
+// the component's settings form ("Add media"), the same dialog a content
+// form uses.
 
 const path = require('path');
 const fs = require('fs');
-const { When, Then } = require('@cucumber/cucumber');
-const { smartSettle, friendly } = require('webship-js/tests/step-definitions/webship');
-const { budget } = require('@webship-js/drupal-core-steps/tests/step-definitions/drupal-helpers');
+const { When, Then } = require('./drupal-cms-deprecated').steps;
+const {
+  smartSettle,
+  waitBudget,
+  eventually,
+  fillLocator,
+  isTimeout,
+  OWN_LENGTH,
+} = require('webship-js/tests/step-definitions/webship');
+const { budget, fail } = require('@webship-js/drupal-core-steps/tests/step-definitions/drupal-helpers');
 const { canvasRequest, openLibrary } = require('./drupal-canvas.steps');
-const { openPanel, layerRow, chooseMenuEntry, requireEditor, exactText } = require('./drupal-canvas-pages.steps');
+const { openPanel, layerRow, chooseMenuEntry, requireEditor } = require('./drupal-canvas-pages.steps');
+const {
+  editorWait,
+  inEditorTime,
+  scopeOf,
+  exactText,
+  readTexts,
+  regionText,
+  press,
+  waitOrFail,
+} = require('./drupal-cms-helpers');
 
 const MEDIA_DIALOG = '.ui-dialog.media-library-widget-modal';
 
 /**
- * The patterns of the Canvas Library, as the authoring API lists them.
+ * The patterns of the page builder's Library, as the authoring API lists
+ * them.
  *
- * @param {import('playwright').Page} page
+ * @param {object} scope - The World (or, as before 2.3.0, the Page).
  * @returns {Promise<Array<{id: string, name: string}>>}
  */
-async function listPatterns(page) {
-  const result = await canvasRequest(page, '/canvas/api/v0/config/pattern');
+async function listPatterns(scope) {
+  const world = scopeOf(scope);
+  const result = await canvasRequest(world.page, '/canvas/api/v0/config/pattern');
   if (!result.ok) {
-    throw friendly({
-      message: 'Could not read the Canvas patterns.',
+    throw fail(world, {
+      message: 'Could not read the page builder patterns.',
       cause: `the pattern API answered ${result.status}`,
-      hint: 'Log in first as a user who may edit Canvas pages.',
+      hint: 'log in first as a user who may edit builder pages: Given I am a logged in user with the "admin" user',
     });
   }
   const data = result.data;
@@ -41,28 +60,41 @@ async function listPatterns(page) {
 }
 
 /**
+ * Wait until the pattern API lists, or no longer lists, a pattern.
+ *
+ * @param {object} world
+ * @param {string} name
+ * @param {boolean} wanted - true to wait for it, false to wait for it to go.
+ * @param {string} message
+ * @param {string} hint
+ * @returns {Promise<void>}
+ */
+async function waitForPattern(world, name, wanted, message, hint) {
+  await eventually(world, () => listPatterns(world), (patterns) => patterns.some((p) => p.name === name) === wanted, {
+    message,
+    found: (patterns) => `the patterns are: ${(patterns || []).map((p) => `"${p.name}"`).join(', ') || 'none'}`,
+    hint,
+  });
+}
+
+/**
  * The media fieldset of the selected component's settings form, by the label
  * of the option ("Image").
  *
- * @param {import('playwright').Page} page
+ * @param {object} world
  * @param {string} label
  * @returns {Promise<import('playwright').Locator>}
  */
-async function mediaFieldset(page, label) {
-  await requireEditor(page);
-  const form = page.locator('[data-testid^="canvas-component-form-"]').first();
-  const fieldset = form.locator('fieldset[data-canvas-media-library-fieldset="true"]')
-    .filter({ has: page.locator('legend').filter({ hasText: exactText(label) }) }).first();
-  try {
-    await fieldset.waitFor({ state: 'visible', timeout: 20000 });
-  } catch (error) {
-    const legends = await form.locator('fieldset[data-canvas-media-library-fieldset="true"] legend').allInnerTexts().catch(() => []);
-    throw friendly({
-      message: `The selected Canvas component has no media option labelled "${label}".`,
-      cause: `media options seen: ${legends.map((s) => s.trim()).join(', ') || 'none'}`,
-      hint: 'Select a component that takes media first ("I select the \\"Image\\" component in the Canvas Layers").',
-    });
-  }
+async function mediaFieldset(world, label) {
+  await requireEditor(world);
+  const form = world.page.locator('[data-testid^="canvas-component-form-"]').first();
+  const fieldsets = form.locator('fieldset[data-canvas-media-library-fieldset="true"]');
+  const fieldset = fieldsets.filter({ has: world.page.locator('legend').filter({ hasText: exactText(label) }) }).first();
+  await waitOrFail(world, fieldset, 'visible', waitBudget(world, 'step'), {
+    message: `The selected component has no media option labelled "${label}".`,
+    found: async () => `the media options are: ${(await readTexts(fieldsets.locator('legend'))).join(', ') || 'none'}`,
+    hint: 'select a component that takes media first: When I select the "Image" component in the page builder Layers',
+  });
   return fieldset;
 }
 
@@ -75,113 +107,89 @@ async function mediaFieldset(page, label) {
  * the component's contextual menu in the Layers panel, "Create pattern", a
  * name, "Add to library". The step waits until the Library has the pattern.
  *
- * Example #1: When I save the "Heading" component as the Canvas pattern "Page heading"
- * Example #2: And I save the "Hero CTA" component as the Canvas pattern "Campaign hero"
- * Example #3: When we save the "Section" component as the Canvas pattern "Two columns"
- * Example #4: And we save the "Image" component as the Canvas pattern "Wide image"
- * Example #5: Given I save the "Group" component as the Canvas pattern "Team card"
+ * Example #1: When I save the "Heading" component as the page builder pattern "Page heading"
+ * Example #2: And I save the "Hero CTA" component as the page builder pattern "Campaign hero"
+ * Example #3: When we save the "Section" component as the page builder pattern "Two columns"
+ * Example #4: And we save the "Image" component as the page builder pattern "Wide image"
+ * Example #5: Given I save the "Group" component as the page builder pattern "Team card"
  *
  */
-When(/^(I |we )*save the "([^"]*)" component as the Canvas pattern "([^"]*)"$/, { timeout: 90000 }, async function (pronounCase, component, name) {
-  const row = await layerRow(this.page, component);
-  await row.click({ button: 'right' });
-  await chooseMenuEntry(this.page, 'Create pattern');
-  const dialog = this.page.locator('[role="dialog"]').filter({ has: this.page.locator('#patternName') }).first();
-  try {
-    await dialog.waitFor({ state: 'visible', timeout: 15000 });
-    await dialog.locator('#patternName').fill(name);
-    await dialog.getByRole('button', { name: 'Add to library' }).click();
-    await dialog.waitFor({ state: 'hidden', timeout: 30000 });
-  } catch (error) {
-    throw friendly({
-      message: `Could not save the "${component}" component as the pattern "${name}".`,
-      cause: error,
+When(/^(?:I |we )*save the "([^"]*)" component as the page builder pattern "([^"]*)"$/, OWN_LENGTH, async function (component, name) {
+  await inEditorTime(this, `Saving the "${component}" component as the pattern "${name}"`, async () => {
+    const row = await layerRow(this, component);
+    await press(this, row, component, { button: 'right' });
+    await chooseMenuEntry(this, 'Create pattern');
+    const dialog = this.page.getByRole('dialog').filter({ has: this.page.locator('#patternName') }).first();
+    await waitOrFail(this, dialog, 'visible', waitBudget(this, 'step'), {
+      message: 'The "Create pattern" dialog did not open.',
+      hint: 'the menu of a layer offers "Create pattern" for a component that can be one.',
     });
-  }
-  const deadline = Date.now() + 20000;
-  let found = false;
-  while (!found && Date.now() < deadline) {
-    found = (await listPatterns(this.page)).some((p) => p.name === name);
-    if (!found) await smartSettle(this.page, 500);
-  }
-  if (!found) throw friendly({
-message: `The Canvas Library did not get the pattern "${name}".`,
-hint: 'The dialog closed, but the pattern API does not list the pattern.',
-});
-  await smartSettle(this.page, budget(this));
-});
-
-/**
- * Assert the Canvas Library holds, or does not hold, a pattern by its name,
- * through the authoring API the editor fills its Patterns tab from, so no
- * page has to be open in the editor.
- *
- * Example #1: Then the Canvas pattern library should list the "Page heading" pattern
- * Example #2: And the Canvas pattern library should list the "Campaign hero" pattern
- * Example #3: Then the Canvas pattern library should not list the "Old banner" pattern
- * Example #4: And the Canvas pattern library should not list the "Page heading" pattern
- * Example #5: Then the Canvas pattern library should list the "Two columns" pattern
- *
- */
-Then(/^the Canvas pattern library should( not)* list the "([^"]*)" pattern$/, async function (notCase, name) {
-  const patterns = await listPatterns(this.page);
-  const found = patterns.some((p) => p.name === name);
-  if (!(notCase ? !found : found)) throw friendly({
-message: notCase
-? `The Canvas pattern library lists the "${name}" pattern, which was not expected.`
-: `The Canvas pattern library does not list the "${name}" pattern.`,
-cause: `patterns: ${patterns.map((p) => p.name).join(', ') || 'none'}`,
-});
+    await fillLocator(this.page, dialog.locator('#patternName'), name, 'Pattern name');
+    await press(this, dialog.getByRole('button', { name: 'Add to library' }), 'Add to library');
+    await waitOrFail(this, dialog, 'hidden', waitBudget(this, 'page'), {
+      message: `The "Create pattern" dialog stays open: the pattern "${name}" was not saved.`,
+      found: () => regionText(dialog),
+      hint: 'a name another pattern has is refused; choose another.',
+    });
+    await waitForPattern(this, name, true, `The page builder Library did not get the pattern "${name}".`,
+      'the dialog closed, but the pattern API does not list the pattern; check the site\'s log.');
+    await smartSettle(this.page, budget(this));
+  });
 });
 
 /**
- * Delete a pattern from the Canvas Library through its contextual menu in
- * the Patterns tab ("Delete pattern"), and wait until the Library no longer
- * has it. Pages that already hold a copy of the pattern keep it.
+ * Assert the page builder's Library holds, or does not hold, a pattern by
+ * its name, through the authoring API the editor fills its Patterns tab
+ * from, so no page has to be open in the editor.
  *
- * Example #1: When I delete the "Page heading" Canvas pattern
- * Example #2: And I delete the "Campaign hero" Canvas pattern
- * Example #3: When we delete the "Two columns" Canvas pattern
- * Example #4: And we delete the "Wide image" Canvas pattern
- * Example #5: Then I delete the "Team card" Canvas pattern
+ * Example #1: Then the page builder pattern library should list the "Page heading" pattern
+ * Example #2: And the page builder pattern library should list the "Campaign hero" pattern
+ * Example #3: Then the page builder pattern library should not list the "Old banner" pattern
+ * Example #4: And the page builder pattern library should not list the "Page heading" pattern
+ * Example #5: Then the page builder pattern library should list the "Two columns" pattern
  *
  */
-When(/^(I |we )*delete the "([^"]*)" Canvas pattern$/, { timeout: 90000 }, async function (pronounCase, name) {
-  await requireEditor(this.page);
-  try {
-    await openLibrary(this.page);
-    await this.page.getByTestId('canvas-library-patterns-tab-select').click();
+Then(/^the page builder pattern library should( not)* list the "([^"]*)" pattern$/, async function (notCase, name) {
+  await waitForPattern(this, name, !notCase,
+    notCase ? `The page builder pattern library lists the "${name}" pattern.` : `The page builder pattern library does not list the "${name}" pattern.`,
+    notCase ? `delete it first: When I delete the "${name}" page builder pattern` : `save one first: When I save the "Heading" component as the page builder pattern "${name}"`);
+});
+
+/**
+ * Delete a pattern from the page builder's Library through its contextual
+ * menu in the Patterns tab ("Delete pattern"), and wait until the Library no
+ * longer has it. Pages that already hold a copy of the pattern keep it.
+ *
+ * Example #1: When I delete the "Page heading" page builder pattern
+ * Example #2: And I delete the "Campaign hero" page builder pattern
+ * Example #3: When we delete the "Two columns" page builder pattern
+ * Example #4: And we delete the "Wide image" page builder pattern
+ * Example #5: Then I delete the "Team card" page builder pattern
+ *
+ */
+When(/^(?:I |we )*delete the "([^"]*)" page builder pattern$/, OWN_LENGTH, async function (name) {
+  await inEditorTime(this, `Deleting the "${name}" pattern`, async () => {
+    await requireEditor(this);
+    await openLibrary(this);
+    await press(this, this.page.getByTestId('canvas-library-patterns-tab-select'), 'Patterns tab');
     const tab = this.page.getByTestId('canvas-library-patterns-tab-content');
-    await tab.waitFor({ state: 'visible', timeout: 20000 });
     const row = tab.locator(`[data-canvas-type="pattern"][data-canvas-name="${name.replace(/"/g, '\\"')}"]`).first();
-    await row.waitFor({ state: 'visible', timeout: 15000 });
-    await row.click({ button: 'right' });
-  } catch (error) {
-    const patterns = await listPatterns(this.page).catch(() => []);
-    throw friendly({
-      message: `The Canvas Library shows no "${name}" pattern to delete.`,
-      cause: `patterns: ${patterns.map((p) => p.name).join(', ') || 'none'}`,
+    await waitOrFail(this, row, 'visible', waitBudget(this, 'step'), {
+      message: `The page builder Library shows no "${name}" pattern to delete.`,
+      found: async () => `the patterns are: ${(await listPatterns(this).catch(() => [])).map((p) => `"${p.name}"`).join(', ') || 'none'}`,
+      hint: 'use the name the Patterns tab shows.',
     });
-  }
-  await chooseMenuEntry(this.page, 'Delete pattern');
-  // The editor asks "Are you sure you want to delete ...?" in a dialog.
-  const confirm = this.page.locator('[role="dialog"], [role="alertdialog"]')
-    .filter({ hasText: 'Delete pattern' })
-    .locator('button').filter({ hasText: /^Delete$/ }).first();
-  try {
-    await confirm.waitFor({ state: 'visible', timeout: 15000 });
-    await confirm.click();
-  } catch (error) {
-    throw friendly({ message: `Could not confirm the deletion of the "${name}" pattern.`, cause: error });
-  }
-  const deadline = Date.now() + 20000;
-  let left = true;
-  while (left && Date.now() < deadline) {
-    left = (await listPatterns(this.page)).some((p) => p.name === name);
-    if (left) await smartSettle(this.page, 500);
-  }
-  if (left) throw friendly({ message: `The "${name}" pattern is still in the Canvas Library after the delete.` });
-  await smartSettle(this.page, budget(this));
+    await press(this, row, name, { button: 'right' });
+    await chooseMenuEntry(this, 'Delete pattern');
+    // The editor asks "Are you sure you want to delete ...?" in a dialog.
+    const confirm = this.page.getByRole('dialog').or(this.page.getByRole('alertdialog'))
+      .filter({ hasText: 'Delete pattern' })
+      .getByRole('button', { name: 'Delete', exact: true });
+    await press(this, confirm, 'Delete', { hint: 'the page builder asks to confirm a delete in a dialog.' });
+    await waitForPattern(this, name, false, `The "${name}" pattern is still in the page builder Library after the delete.`,
+      'a pattern another user holds open is deleted once that editor is closed.');
+    await smartSettle(this.page, budget(this));
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -194,37 +202,41 @@ When(/^(I |we )*delete the "([^"]*)" Canvas pattern$/, { timeout: 90000 }, async
  * content type) or a page template ("Mercury theme"). The editor then shows
  * the template instead of a page, with the template's name in the top bar.
  *
- * Example #1: When I open the "Full content template" template in the Canvas editor
- * Example #2: And I open the "Mercury theme" template in the Canvas editor
- * Example #3: When we open the "Full content template" template in the Canvas editor
- * Example #4: And we open the "Teaser template" template in the Canvas editor
- * Example #5: Given I open the "Full content template" template in the Canvas editor
+ * Example #1: When I open the "Full content template" template in the page builder
+ * Example #2: And I open the "Mercury theme" template in the page builder
+ * Example #3: When we open the "Full content template" template in the page builder
+ * Example #4: And we open the "Teaser template" template in the page builder
+ * Example #5: Given I open the "Full content template" template in the page builder
  *
  */
-When(/^(I |we )*open the "([^"]*)" template in the Canvas editor$/, { timeout: 120000 }, async function (pronounCase, name) {
-  const panel = await openPanel(this.page, 'Templates');
-  const link = panel.locator('a').filter({ hasText: exactText(name) }).first();
-  try {
-    await link.waitFor({ state: 'visible', timeout: 15000 });
-  } catch (error) {
-    const seen = await panel.locator('a').allInnerTexts().catch(() => []);
-    throw friendly({
-      message: `The Templates panel of the Canvas editor lists no "${name}" template.`,
-      cause: `templates seen: ${seen.map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean).join(', ') || 'none'}`,
+When(/^(?:I |we )*open the "([^"]*)" template in the page builder$/, OWN_LENGTH, async function (name) {
+  await inEditorTime(this, `Opening the "${name}" template in the page builder`, async () => {
+    const panel = await openPanel(this, 'Templates');
+    const links = panel.getByRole('link');
+    const link = links.filter({ hasText: exactText(name) }).first();
+    await waitOrFail(this, link, 'visible', waitBudget(this, 'step'), {
+      message: `The Templates panel of the page builder lists no "${name}" template.`,
+      found: async () => `the templates are: ${(await readTexts(links)).join(', ') || 'none'}`,
+      hint: 'use the name the Templates panel shows.',
     });
-  }
-  const href = await link.getAttribute('href');
-  await link.click();
-  try {
-    await this.page.waitForURL((url) => url.pathname.replace(/\/$/, '') === String(href).replace(/\/$/, ''), { timeout: 30000 });
-    await this.page.getByTestId('canvas-navigation-button').waitFor({ state: 'visible', timeout: 60000 });
-  } catch (error) {
-    throw friendly({
-      message: `The Canvas editor did not open the "${name}" template.`,
-      cause: error,
+    const href = String(await link.getAttribute('href')).replace(/\/$/, '');
+    await press(this, link, name);
+    try {
+      await this.page.waitForURL((url) => url.pathname.replace(/\/$/, '') === href, { timeout: waitBudget(this, 'page') });
+    } catch (error) {
+      if (!isTimeout(error)) throw fail(this, { message: `Could not open the "${name}" template.`, cause: error, hint: 'the editor closed while the template opened.' });
+      throw fail(this, {
+        message: `The page builder did not open the "${name}" template.`,
+        cause: `the editor stays on ${this.page.url()}`,
+        hint: 'a template opens in the same editor; wait for the page to load first.',
+      });
+    }
+    await waitOrFail(this, this.page.getByTestId('canvas-navigation-button'), 'visible', editorWait(this), {
+      message: `The page builder did not show the "${name}" template.`,
+      hint: 'on a slow runner raise worldParameters.editorWait (DRUPAL_EDITOR_WAIT).',
     });
-  }
-  await smartSettle(this.page, budget(this));
+    await smartSettle(this.page, budget(this));
+  });
 });
 
 /**
@@ -232,27 +244,21 @@ When(/^(I |we )*open the "([^"]*)" template in the Canvas editor$/, { timeout: 1
  * its title ("Home"), or a template ("Utility page - Full content
  * template").
  *
- * Example #1: Then the Canvas editor should be editing "Utility page - Full content template"
- * Example #2: And the Canvas editor should be editing "Home"
- * Example #3: Then the Canvas editor should not be editing "Home"
- * Example #4: And the Canvas editor should be editing "Landing"
- * Example #5: Then the Canvas editor should not be editing "Untitled page"
+ * Example #1: Then the page builder should be editing "Utility page - Full content template"
+ * Example #2: And the page builder should be editing "Home"
+ * Example #3: Then the page builder should not be editing "Home"
+ * Example #4: And the page builder should be editing "Landing"
+ * Example #5: Then the page builder should not be editing "Untitled page"
  *
  */
-Then(/^the Canvas editor should( not)* be editing "([^"]*)"$/, { timeout: 60000 }, async function (notCase, name) {
-  await requireEditor(this.page);
+Then(/^the page builder should( not)* be editing "([^"]*)"$/, async function (notCase, name) {
+  await requireEditor(this);
   const title = this.page.getByTestId('canvas-navigation-button');
-  try {
-    await title.filter({ hasText: exactText(name) }).waitFor({ state: notCase ? 'detached' : 'visible', timeout: 20000 });
-  } catch (error) {
-    const shown = ((await title.innerText({ timeout: 1000 }).catch(() => '')) || '').replace(/\s+/g, ' ').trim();
-    throw friendly({
-      message: notCase
-        ? `The Canvas editor is editing "${name}", which was not expected.`
-        : `The Canvas editor is not editing "${name}".`,
-      cause: `the top bar names "${shown}"`,
-    });
-  }
+  await waitOrFail(this, title.filter({ hasText: exactText(name) }), notCase ? 'detached' : 'visible', waitBudget(this, 'step'), {
+    message: notCase ? `The page builder is editing "${name}".` : `The page builder is not editing "${name}".`,
+    found: async () => `the top bar names ${await regionText(title)}`,
+    hint: 'open what it should edit first: When I open the "Home" builder page in the editor',
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -265,25 +271,23 @@ Then(/^the Canvas editor should( not)* be editing "([^"]*)"$/, { timeout: 60000 
  * for the dialog. Continue with "I upload ... to the media library ..." or
  * the core pack's "I select the media ..." and "I insert the selected media".
  *
- * Example #1: When I open the media library of the Canvas component option "Image"
- * Example #2: And I open the media library of the Canvas component option "Image"
- * Example #3: When we open the media library of the Canvas component option "Video"
- * Example #4: And we open the media library of the Canvas component option "Logo"
- * Example #5: Given I open the media library of the Canvas component option "Background image"
+ * Example #1: When I open the media library of the page builder component option "Image"
+ * Example #2: And I open the media library of the page builder component option "Image"
+ * Example #3: When we open the media library of the page builder component option "Video"
+ * Example #4: And we open the media library of the page builder component option "Logo"
+ * Example #5: Given I open the media library of the page builder component option "Background image"
  *
  */
-When(/^(I |we )*open the media library of the Canvas component option "([^"]*)"$/, { timeout: 60000 }, async function (pronounCase, label) {
-  const fieldset = await mediaFieldset(this.page, label);
-  await fieldset.locator('[data-canvas-media-library-open-button="true"]').first().click();
-  try {
-    await this.page.locator(MEDIA_DIALOG).first().waitFor({ state: 'visible', timeout: 30000 });
-  } catch (error) {
-    throw friendly({
-      message: `The media library did not open for the Canvas component option "${label}".`,
-      cause: error,
+When(/^(?:I |we )*open the media library of the page builder component option "([^"]*)"$/, OWN_LENGTH, async function (label) {
+  await inEditorTime(this, `Opening the media library of "${label}"`, async () => {
+    const fieldset = await mediaFieldset(this, label);
+    await press(this, fieldset.locator('[data-canvas-media-library-open-button="true"]').first(), 'Add media');
+    await waitOrFail(this, this.page.locator(MEDIA_DIALOG).first(), 'visible', waitBudget(this, 'page'), {
+      message: `The media library did not open for the option "${label}".`,
+      hint: 'the site\'s media library needs at least one media type the option accepts.',
     });
-  }
-  await smartSettle(this.page, budget(this));
+    await smartSettle(this.page, budget(this));
+  });
 });
 
 /**
@@ -292,7 +296,7 @@ When(/^(I |we )*open the media library of the Canvas component option "([^"]*)"$
  * alternative text, "Save". The new item comes back selected in the library,
  * ready for the core pack's "I insert the selected media". The path is
  * relative to the project root. Works in the dialog a content form opens
- * and in the one Canvas opens.
+ * and in the one the page builder opens.
  *
  * Example #1: When I upload "tests/fixtures/sample.png" to the media library with the alternative text "A blue sample image"
  * Example #2: And I upload "tests/fixtures/team.jpg" to the media library with the alternative text "The team in the office"
@@ -301,41 +305,39 @@ When(/^(I |we )*open the media library of the Canvas component option "([^"]*)"$
  * Example #5: Given I upload "tests/fixtures/sample.png" to the media library with the alternative text "Sample"
  *
  */
-When(/^(I |we )*upload "([^"]*)" to the media library with the alternative text "([^"]*)"$/, { timeout: 120000 }, async function (pronounCase, file, alt) {
+When(/^(?:I |we )*upload "([^"]*)" to the media library with the alternative text "([^"]*)"$/, OWN_LENGTH, async function (file, alt) {
   const absolute = path.isAbsolute(file) ? file : path.resolve(process.cwd(), file);
   if (!fs.existsSync(absolute)) {
-    throw friendly({
+    throw fail(this, {
       message: `The file "${file}" does not exist.`,
       cause: `looked for ${absolute}`,
-      hint: 'Give the path relative to the project root, where cucumber-js runs.',
+      hint: 'give the path relative to the project root, where cucumber-js runs.',
     });
   }
-  const dialog = this.page.locator(MEDIA_DIALOG).first();
-  try {
-    await dialog.waitFor({ state: 'visible', timeout: 15000 });
-  } catch (error) {
-    throw friendly({
+  await inEditorTime(this, `Uploading "${file}" to the media library`, async () => {
+    const dialog = this.page.locator(MEDIA_DIALOG).first();
+    await waitOrFail(this, dialog, 'visible', waitBudget(this, 'step'), {
       message: 'The media library dialog is not open.',
-      hint: 'Open it first: "I open the media library of the Canvas component option \\"Image\\"" or the core pack\'s "I open the \\"...\\" media library".',
+      hint: 'open it first: When I open the media library of the page builder component option "Image", or the core pack\'s When I open the "Image" media library',
     });
-  }
-  const name = path.basename(absolute);
-  try {
-    await dialog.locator('input[type="file"]').first().setInputFiles(absolute);
+    const name = path.basename(absolute);
+    await dialog.locator('input[type="file"]').first().setInputFiles(absolute, { timeout: waitBudget(this, 'lookup') });
+    // The upload, then the form of the new media item, come back by AJAX.
     const altField = dialog.locator('input[name$="[alt]"]').first();
-    await altField.waitFor({ state: 'visible', timeout: 60000 });
-    await altField.fill(alt);
-    await dialog.locator('.ui-dialog-buttonpane button').filter({ hasText: /^\s*Save\s*$/ }).first().click();
-    await dialog.locator('.media-library-item').filter({ hasText: name }).first().waitFor({ state: 'visible', timeout: 60000 });
-  } catch (error) {
-    const text = ((await dialog.innerText({ timeout: 1000 }).catch(() => '')) || '').replace(/\s+/g, ' ').trim();
-    throw friendly({
-      message: `Could not upload "${file}" to the media library.`,
-      cause: error,
-      hint: `The dialog reads: "${text.slice(0, 300)}"`,
+    await waitOrFail(this, altField, 'visible', waitBudget(this, 'page'), {
+      message: `The media library did not take "${file}".`,
+      found: () => regionText(dialog),
+      hint: 'a file of a type or a size the media type refuses is named in the dialog.',
     });
-  }
-  await smartSettle(this.page, budget(this));
+    await fillLocator(this.page, altField, alt, 'Alternative text');
+    await press(this, dialog.locator('.ui-dialog-buttonpane').getByRole('button', { name: 'Save', exact: true }), 'Save');
+    await waitOrFail(this, dialog.locator('.media-library-item').filter({ hasText: name }).first(), 'visible', waitBudget(this, 'page'), {
+      message: `The media library did not save "${file}" as a media item.`,
+      found: () => regionText(dialog),
+      hint: 'a required field of the media type the step does not fill is named in the dialog.',
+    });
+    await smartSettle(this.page, budget(this));
+  });
 });
 
 /**
@@ -343,27 +345,21 @@ When(/^(I |we )*upload "([^"]*)" to the media library with the alternative text 
  * does not hold, a media item by its name, as the settings form shows it
  * after "Insert selected".
  *
- * Example #1: Then the Canvas component option "Image" should hold the media "sample.png"
- * Example #2: And the Canvas component option "Image" should hold the media "Team photo"
- * Example #3: Then the Canvas component option "Image" should not hold the media "old.png"
- * Example #4: And the Canvas component option "Logo" should hold the media "logo.svg"
- * Example #5: Then the Canvas component option "Video" should not hold the media "intro.mp4"
+ * Example #1: Then the page builder component option "Image" should hold the media "sample.png"
+ * Example #2: And the page builder component option "Image" should hold the media "Team photo"
+ * Example #3: Then the page builder component option "Image" should not hold the media "old.png"
+ * Example #4: And the page builder component option "Logo" should hold the media "logo.svg"
+ * Example #5: Then the page builder component option "Video" should not hold the media "intro.mp4"
  *
  */
-Then(/^the Canvas component option "([^"]*)" should( not)* hold the media "([^"]*)"$/, { timeout: 60000 }, async function (label, notCase, name) {
-  const fieldset = await mediaFieldset(this.page, label);
-  const item = fieldset.locator('[data-canvas-media-library-selection="true"] article').filter({ hasText: name }).first();
-  try {
-    await item.waitFor({ state: notCase ? 'detached' : 'visible', timeout: 30000 });
-  } catch (error) {
-    const text = ((await fieldset.locator('[data-canvas-media-library-selection="true"]').innerText({ timeout: 1000 }).catch(() => '')) || '').replace(/\s+/g, ' ').trim();
-    throw friendly({
-      message: notCase
-        ? `The Canvas component option "${label}" holds the media "${name}", which was not expected.`
-        : `The Canvas component option "${label}" does not hold the media "${name}".`,
-      cause: `the option shows: "${text || 'no media'}"`,
-    });
-  }
+Then(/^the page builder component option "([^"]*)" should( not)* hold the media "([^"]*)"$/, async function (label, notCase, name) {
+  const fieldset = await mediaFieldset(this, label);
+  const selection = fieldset.locator('[data-canvas-media-library-selection="true"]');
+  await waitOrFail(this, selection.locator('article').filter({ hasText: name }).first(), notCase ? 'detached' : 'visible', waitBudget(this, 'page'), {
+    message: notCase ? `The option "${label}" holds the media "${name}".` : `The option "${label}" does not hold the media "${name}".`,
+    found: async () => `the option shows ${await regionText(selection)}`,
+    hint: notCase ? 'remove it first with the option\'s "Remove" button.' : 'insert it first with the core pack\'s: When I insert the selected media',
+  });
 });
 
 module.exports = { listPatterns };

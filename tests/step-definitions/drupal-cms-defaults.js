@@ -15,7 +15,7 @@
 //
 //   2. The named selectors Drupal CMS adds on top of core's: the Gin admin
 //      theme, the Navigation top bar as Gin styles it, the dashboard, the
-//      Drupal Canvas editor, the cookie consent dialog. Merged after the
+//      page builder (Drupal Canvas), the cookie consent dialog. Merged after the
 //      project's own names and the core preset, never overriding them.
 
 const fs = require('fs');
@@ -31,8 +31,9 @@ const { mergeSelectorPreset } = require('@webship-js/drupal-core-steps/tests/ste
 
 const CMS_SELECTORS_FILE = path.join(__dirname, '..', 'selectors', 'drupal-cms.json');
 
-// After webship-js (default order) and after the core preset (10100).
-Before({ order: 10200 }, function () {
+// Hooks run in the order they are registered: the core steps (and the hook
+// that merges the core preset) are loaded above, so this one runs after it.
+Before(function () {
   mergeSelectorPreset(this, CMS_SELECTORS_FILE);
 });
 

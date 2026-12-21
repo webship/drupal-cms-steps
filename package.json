@@ -6,6 +6,8 @@
   "files": [
     "tests/step-definitions/drupal-cms.steps.js",
     "tests/step-definitions/drupal-cms-defaults.js",
+    "tests/step-definitions/drupal-cms-helpers.js",
+    "tests/step-definitions/drupal-cms-deprecated.js",
     "tests/step-definitions/drupal-cms-consent.steps.js",
     "tests/step-definitions/drupal-cms-trash.steps.js",
     "tests/step-definitions/drupal-cms-forms.steps.js",
@@ -30,7 +32,9 @@
     "test:firefox": "BROWSER=firefox cucumber-js --config cucumber.js",
     "test:webkit": "BROWSER=webkit cucumber-js --config cucumber.js",
     "test:headed": "HEADLESS=false cucumber-js --config cucumber.js",
-    "generate-reports": "generate-reports"
+    "generate-reports": "generate-reports",
+    "test:must-fail": "node tests/check-must-fail.js",
+    "test:phrases": "node tests/check-phrases.js"
   },
   "keywords": [
     "webship-js",
@@ -68,15 +72,15 @@
   },
   "devDependencies": {
     "tsx": "^4.19.2",
-    "webship-js": "^2.0.6"
+    "webship-js": "^2.0.22"
   },
   "peerDependencies": {
-    "webship-js": "^2.0.6"
+    "webship-js": "^2.0.22"
   },
   "overrides": {
     "@cucumber/cucumber": "^12"
   },
   "dependencies": {
-    "@webship-js/drupal-core-steps": "^2.3.0"
+    "@webship-js/drupal-core-steps": "^2.3.3"
   }
 }

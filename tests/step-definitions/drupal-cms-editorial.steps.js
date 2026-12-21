@@ -10,14 +10,19 @@
 // brings on top.
 
 const { When, Then } = require('@cucumber/cucumber');
-const { waitForPageLoad, friendly } = require('webship-js/tests/step-definitions/webship');
 const {
-  WAIT_TIMEOUT,
-  budget,
+  waitForPageLoad,
+  waitBudget,
+  fillLocator,
+  isTimeout,
+} = require('webship-js/tests/step-definitions/webship');
+const {
   joinUrl,
+  budget,
   navigate,
-  robustClick,
+  fail,
 } = require('@webship-js/drupal-core-steps/tests/step-definitions/drupal-helpers');
+const { escapeRegex, readTexts, regionText, press, waitOrFail } = require('./drupal-cms-helpers');
 
 const SUBMIT = '[data-drupal-selector="gin-sticky-edit-submit"], #edit-submit:visible';
 
@@ -30,6 +35,26 @@ const SUBMIT = '[data-drupal-selector="gin-sticky-edit-submit"], #edit-submit:vi
  */
 function bareSource(source) {
   return String(source).trim().replace(/^\/+/, '');
+}
+
+/**
+ * Wait for a form to send the browser away from its own address, and fail
+ * with what the form says when it stays.
+ *
+ * @param {object} world
+ * @param {RegExp} formPath - The path of the form.
+ * @param {string} message
+ * @param {string} hint
+ * @returns {Promise<void>}
+ */
+async function waitToLeave(world, formPath, message, hint) {
+  try {
+    await world.page.waitForURL((url) => !formPath.test(url.pathname), { timeout: waitBudget(world, 'page') });
+  } catch (error) {
+    if (!isTimeout(error)) throw fail(world, { message, cause: error, hint: 'the page closed while the form was sent.' });
+    const errors = await readTexts(world.page.locator('.messages--error, .form-item--error-message, [data-drupal-messages] [role="alert"]'));
+    throw fail(world, { message, cause: errors.length ? `the form says "${errors.join(' ')}"` : 'the form stayed open', hint });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -51,37 +76,31 @@ function bareSource(source) {
  * Example #5: Given I schedule the content to be published on "2032-03-01" at "00:05"
  *
  */
-When(/^(I |we )*schedule the content to be (published|unpublished) on "(\d{4}-\d{2}-\d{2})" at "(\d{2}:\d{2})"$/, async function (pronounCase, action, date, time) {
+When(/^(?:I |we )*schedule the content to be (published|unpublished) on "(\d{4}-\d{2}-\d{2})" at "(\d{2}:\d{2})"$/, async function (action, date, time) {
   const prefix = action === 'published' ? 'publish' : 'unpublish';
   const dateField = this.page.locator(`[name="${prefix}_on[0][value][date]"]`).first();
-  if (!(await dateField.count())) {
-    throw friendly({
-      message: `This form has no "${action === 'published' ? 'Publish on' : 'Unpublish on'}" field.`,
-      cause: `the browser is on ${this.page.url()}`,
-      hint: 'Open the add or edit form of a content type that has scheduling enabled (the Utility page has).',
-    });
-  }
+  await waitOrFail(this, dateField, 'attached', waitBudget(this, 'step'), {
+    message: `This form has no "${action === 'published' ? 'Publish on' : 'Unpublish on'}" field.`,
+    found: async () => `the page shows ${await regionText(this.page.locator('h1').first())}`,
+    hint: 'open the add or edit form of a content type that has scheduling enabled (the Utility page has): Given I am on the add "Utility page" form',
+  });
+  // The form is on screen (the field is there): open its "Scheduling options" when folded.
   const details = this.page.locator('details').filter({ has: dateField }).last();
   if (await details.count() && !(await details.evaluate((el) => el.open))) {
-    await details.locator('> summary').click();
+    await press(this, details.locator('> summary'), 'Scheduling options');
   }
-  try {
-    await dateField.waitFor({ state: 'visible', timeout: 15000 });
-    await dateField.fill(date);
-    await this.page.locator(`[name="${prefix}_on[0][value][time]"]`).first().fill(time);
-    // A moderated content type asks which state the scheduler moves the item to.
-    const state = this.page.locator(`select[name="${prefix}_state"]`).first();
-    if (await state.count()) {
-      const wanted = action === 'published' ? 'published' : 'unpublished';
-      const values = await state.locator('option').evaluateAll((options) => options.map((o) => o.value));
-      const value = values.includes(wanted) ? wanted : values.find((v) => v && v !== '_none');
-      if (value) await state.selectOption(value);
-    }
-  } catch (error) {
-    throw friendly({
-      message: `Could not schedule the content to be ${action} on ${date} at ${time}.`,
-      cause: error,
-    });
+  await waitOrFail(this, dateField, 'visible', waitBudget(this, 'step'), {
+    message: `The "${action === 'published' ? 'Publish on' : 'Unpublish on'}" field did not show.`,
+    hint: 'the field sits in the "Scheduling options" of the form.',
+  });
+  await fillLocator(this.page, dateField, date, `${action === 'published' ? 'Publish' : 'Unpublish'} on (date)`);
+  await fillLocator(this.page, this.page.locator(`[name="${prefix}_on[0][value][time]"]`).first(), time, `${action === 'published' ? 'Publish' : 'Unpublish'} on (time)`);
+  // A moderated content type asks which state the scheduler moves the item to.
+  const state = this.page.locator(`select[name="${prefix}_state"]`).first();
+  if (await state.count()) {
+    const values = await state.locator('option').evaluateAll((options) => options.map((o) => o.value));
+    const value = values.includes(action) ? action : values.find((v) => v && v !== '_none');
+    if (value) await state.selectOption(value, { timeout: waitBudget(this, 'lookup') });
   }
 });
 
@@ -99,27 +118,17 @@ When(/^(I |we )*schedule the content to be (published|unpublished) on "(\d{4}-\d
  */
 Then(/^the scheduled content should( not)* list "([^"]*)"$/, async function (notCase, title) {
   await navigate(this, '/admin/content/scheduled');
-  const heading = ((await this.page.locator('h1').first().innerText({ timeout: 5000 }).catch(() => '')) || '').trim();
-  if (!/scheduled/i.test(heading)) {
-    throw friendly({
-      message: 'The scheduled content listing did not open.',
-      cause: `${this.page.url()} shows "${heading}"`,
-      hint: 'Log in first as a user who may view scheduled content; the scheduler module must be installed.',
-    });
-  }
-  const escaped = title.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const cell = this.page.locator('table tbody td').filter({ hasText: new RegExp(`^\\s*${escaped}\\s*$`) }).first();
-  try {
-    await cell.waitFor({ state: notCase ? 'detached' : 'visible', timeout: 10000 });
-  } catch (error) {
-    const rows = await this.page.locator('table tbody tr').allInnerTexts().catch(() => []);
-    throw friendly({
-      message: notCase
-        ? `The scheduled content lists "${title}", which was not expected.`
-        : `The scheduled content does not list "${title}".`,
-      cause: `the listing reads: ${rows.map((r) => r.replace(/\s+/g, ' ').trim()).join(' / ') || 'nothing'}`,
-    });
-  }
+  await waitOrFail(this, this.page.locator('h1').filter({ hasText: /scheduled/i }).first(), 'visible', waitBudget(this, 'step'), {
+    message: 'The scheduled content listing did not open.',
+    found: async () => `the page shows ${await regionText(this.page.locator('h1').first())}`,
+    hint: 'log in first as a user who may view scheduled content, Given I am a logged in user with the "admin" user; the scheduler module must be installed.',
+  });
+  const cell = this.page.locator('table tbody td').filter({ hasText: new RegExp(`^\\s*${escapeRegex(title.trim())}\\s*$`) }).first();
+  await waitOrFail(this, cell, notCase ? 'detached' : 'visible', waitBudget(this, 'step'), {
+    message: notCase ? `The scheduled content lists "${title}", which was not expected.` : `The scheduled content does not list "${title}".`,
+    found: async () => `the listing reads: ${(await readTexts(this.page.locator('table tbody tr'))).join(' / ') || 'nothing'}`,
+    hint: notCase ? 'an item leaves the listing once it is published or its date is removed.' : 'schedule it first: When I schedule the content to be published on "2031-01-15" at "09:30"',
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -142,28 +151,27 @@ Then(/^the scheduled content should( not)* list "([^"]*)"$/, async function (not
  */
 Then(/^the "([^"]*)" workflow should( not)* have the "([^"]*)" (state|transition)$/, async function (workflow, notCase, label, kind) {
   await navigate(this, '/admin/config/workflow/workflows');
-  const escape = (text) => text.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const row = this.page.locator('table tbody tr').filter({ has: this.page.locator('td').filter({ hasText: new RegExp(`^\\s*${escape(workflow)}\\s*$`) }) }).first();
+  const row = this.page.locator('table tbody tr').filter({ has: this.page.locator('td').filter({ hasText: new RegExp(`^\\s*${escapeRegex(workflow.trim())}\\s*$`) }) }).first();
   const edit = row.locator('a[href*="/workflows/manage/"]').first();
-  const href = await edit.getAttribute('href', { timeout: 10000 }).catch(() => null);
-  if (!href) {
-    const names = await this.page.locator('table tbody tr td:first-child').allInnerTexts().catch(() => []);
-    throw friendly({
-      message: `There is no "${workflow}" workflow.`,
-      cause: `${this.page.url()} lists: ${names.map((s) => s.trim()).filter(Boolean).join(', ') || 'nothing'}`,
-      hint: 'Log in first as a user who may administer workflows.',
-    });
-  }
-  await navigate(this, href.replace(/\?.*$/, ''));
+  await waitOrFail(this, edit, 'attached', waitBudget(this, 'step'), {
+    message: `There is no "${workflow}" workflow.`,
+    found: async () => `the workflows are: ${(await readTexts(this.page.locator('table tbody tr td:first-child'))).join(', ') || 'none'}`,
+    hint: 'log in first as a user who may administer workflows: Given I am a logged in user with the "admin" user',
+  });
+  await navigate(this, (await edit.getAttribute('href')).replace(/\?.*$/, ''));
   const container = this.page.locator(kind === 'state' ? '#edit-states-container' : '#edit-transitions-container').first();
-  const labels = (await container.locator('table tbody tr td:first-child').allInnerTexts().catch(() => [])).map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  await waitOrFail(this, container, 'attached', waitBudget(this, 'step'), {
+    message: `The edit page of the "${workflow}" workflow lists no ${kind}s.`,
+    hint: 'a workflow of another type than content moderation lists its states elsewhere.',
+  });
+  const labels = await readTexts(container.locator('table tbody tr td:first-child'));
   const found = labels.includes(label.trim());
-  if (!(notCase ? !found : found)) throw friendly({
-message: notCase
-? `The "${workflow}" workflow has the "${label}" ${kind}, which was not expected.`
-: `The "${workflow}" workflow has no "${label}" ${kind}.`,
-cause: `${kind}s: ${labels.join(', ') || 'none'}`,
-});
+  if (notCase ? !found : found) return;
+  throw fail(this, {
+    message: notCase ? `The "${workflow}" workflow has the "${label}" ${kind}, which was not expected.` : `The "${workflow}" workflow has no "${label}" ${kind}.`,
+    cause: `the ${kind}s are: ${labels.join(', ') || 'none'}`,
+    hint: `use the label of the ${kind} as the workflow's edit page shows it.`,
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -183,32 +191,20 @@ cause: `${kind}s: ${labels.join(', ') || 'none'}`,
  * Example #5: Given I add a redirect from "legal" to "/privacy-policy"
  *
  */
-When(/^(I |we )*add a redirect from "([^"]*)" to "([^"]*)"$/, async function (pronounCase, source, target) {
+When(/^(?:I |we )*add a redirect from "([^"]*)" to "([^"]*)"$/, async function (source, target) {
   await navigate(this, '/admin/config/search/redirect/add');
   const from = this.page.locator('[name="redirect_source[0][path]"]').first();
-  try {
-    await from.waitFor({ state: 'visible', timeout: 15000 });
-  } catch (error) {
-    throw friendly({
-      message: 'The "Add URL redirect" form did not open.',
-      cause: `the browser is on ${this.page.url()}`,
-      hint: 'Log in first as a user who may administer redirects; the redirect module must be installed.',
-    });
-  }
-  await from.fill(bareSource(source));
-  await this.page.locator('[name="redirect_redirect[0][uri]"]').first().fill(target);
-  await Promise.all([
-    this.page.waitForURL((url) => !/\/redirect\/add/.test(url.pathname), { timeout: WAIT_TIMEOUT }).catch(() => {}),
-    robustClick(this.page.locator(SUBMIT).first()),
-  ]);
+  await waitOrFail(this, from, 'visible', waitBudget(this, 'step'), {
+    message: 'The "Add URL redirect" form did not open.',
+    found: async () => `the page shows ${await regionText(this.page.locator('h1').first())}`,
+    hint: 'log in first as a user who may administer redirects, Given I am a logged in user with the "admin" user; the redirect module must be installed.',
+  });
+  await fillLocator(this.page, from, bareSource(source), 'From');
+  await fillLocator(this.page, this.page.locator('[name="redirect_redirect[0][uri]"]').first(), target, 'To');
+  await press(this, this.page.locator(SUBMIT).first(), 'Save');
+  await waitToLeave(this, /\/redirect\/add/, `The redirect from "${source}" to "${target}" was not saved.`,
+    `a source that already redirects is refused: When I delete the redirect from "${source}"`);
   await waitForPageLoad(this.page, budget(this));
-  if (/\/redirect\/add/.test(this.page.url())) {
-    const errors = ((await this.page.locator('.messages--error, .form-item--error-message').first().innerText({ timeout: 1000 }).catch(() => '')) || '').replace(/\s+/g, ' ').trim();
-    throw friendly({
-      message: `The redirect from "${source}" to "${target}" was not saved.`,
-      cause: errors || 'the form stayed open',
-    });
-  }
 });
 
 /**
@@ -231,7 +227,7 @@ Then(/^the path "([^"]*)" should( not)* redirect to "([^"]*)"$/, async function 
   let status;
   let location;
   try {
-    const response = await request.request.get(url, { maxRedirects: 0, failOnStatusCode: false });
+    const response = await request.request.get(url, { maxRedirects: 0, failOnStatusCode: false, timeout: waitBudget(this, 'page') });
     status = response.status();
     location = response.headers().location || '';
   } finally {
@@ -248,12 +244,12 @@ Then(/^the path "([^"]*)" should( not)* redirect to "([^"]*)"$/, async function 
     }
   };
   const redirects = status >= 300 && status < 400 && normalise(location) === normalise(target);
-  if (!(notCase ? !redirects : redirects)) throw friendly({
-message: notCase
-? `The path "${source}" redirects to "${target}", which was not expected.`
-: `The path "${source}" does not redirect to "${target}".`,
-cause: `${url} answered ${status}${location ? ` with Location "${location}"` : ' with no Location header'}`,
-});
+  if (notCase ? !redirects : redirects) return;
+  throw fail(this, {
+    message: notCase ? `The path "${source}" redirects to "${target}", which was not expected.` : `The path "${source}" does not redirect to "${target}".`,
+    cause: `${url} answered ${status}${location ? ` with Location "${location}"` : ' with no Location header'}`,
+    hint: notCase ? `delete it first: When I delete the redirect from "${source}"` : `add it first: When I add a redirect from "${source}" to "${target}"`,
+  });
 });
 
 /**
@@ -268,28 +264,20 @@ cause: `${url} answered ${status}${location ? ` with Location "${location}"` : '
  * Example #5: Then I delete the redirect from "legal"
  *
  */
-When(/^(I |we )*delete the redirect from "([^"]*)"$/, async function (pronounCase, source) {
+When(/^(?:I |we )*delete the redirect from "([^"]*)"$/, async function (source) {
   await navigate(this, '/admin/config/search/redirect');
   const wanted = `/${bareSource(source)}`;
-  const escaped = wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const row = this.page.locator('table tbody tr').filter({ has: this.page.locator('td').filter({ hasText: new RegExp(`^\\s*${escaped}\\s*$`) }) }).first();
-  const href = await row.locator('a[href*="/redirect/delete/"]').first().getAttribute('href', { timeout: 10000 }).catch(() => null);
-  if (!href) {
-    const rows = await this.page.locator('table tbody tr').allInnerTexts().catch(() => []);
-    throw friendly({
-      message: `There is no redirect from "${wanted}" to delete.`,
-      cause: `the listing reads: ${rows.map((r) => r.replace(/\s+/g, ' ').trim()).join(' / ') || 'nothing'}`,
-    });
-  }
-  await navigate(this, href);
-  try {
-    await Promise.all([
-      this.page.waitForURL((url) => !/\/redirect\/delete\//.test(url.pathname), { timeout: WAIT_TIMEOUT }),
-      robustClick(this.page.locator(`form.confirmation #edit-submit, ${SUBMIT}`).first()),
-    ]);
-  } catch (error) {
-    throw friendly({ message: `Could not confirm the deletion of the redirect from "${wanted}".`, cause: error });
-  }
+  const row = this.page.locator('table tbody tr').filter({ has: this.page.locator('td').filter({ hasText: new RegExp(`^\\s*${escapeRegex(wanted)}\\s*$`) }) }).first();
+  const link = row.locator('a[href*="/redirect/delete/"]').first();
+  await waitOrFail(this, link, 'attached', waitBudget(this, 'step'), {
+    message: `There is no redirect from "${wanted}" to delete.`,
+    found: async () => `the listing reads: ${(await readTexts(this.page.locator('table tbody tr'))).join(' / ') || 'nothing'}`,
+    hint: `add it first: When I add a redirect from "${source}" to "/home"`,
+  });
+  await navigate(this, await link.getAttribute('href'));
+  await press(this, this.page.locator(`form.confirmation #edit-submit, ${SUBMIT}`).first(), 'Delete');
+  await waitToLeave(this, /\/redirect\/delete\//, `Could not confirm the deletion of the redirect from "${wanted}".`,
+    'the confirmation form names what it refused.');
   await waitForPageLoad(this.page, budget(this));
 });
 

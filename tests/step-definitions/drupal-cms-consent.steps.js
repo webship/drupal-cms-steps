@@ -5,16 +5,24 @@
 // base recipe installs) and the "resume your draft?" dialog of the Autosave
 // Form module on a node form that was left mid-edit.
 
-const { Given, When, Then, Before, AfterStep } = require('@cucumber/cucumber');
-const { waitForPageLoad, smartSettle, friendly } = require('webship-js/tests/step-definitions/webship');
+const { Given, When, Then, Before } = require('@cucumber/cucumber');
 const {
-  WAIT_TIMEOUT,
+  gotoUrl,
+  waitForPageLoad,
+  waitBudget,
+  eventually,
+  setChecked,
+  clickLocator,
+  onNewPage,
+} = require('webship-js/tests/step-definitions/webship');
+const {
   budget,
   navigate,
   waitForState,
   assertPresence,
-  robustClick,
+  fail,
 } = require('@webship-js/drupal-core-steps/tests/step-definitions/drupal-helpers');
+const { regionText, press, waitOrFail } = require('./drupal-cms-helpers');
 
 // Klaro's notice wraps its buttons in `.cn-ok`: the targets are the buttons
 // themselves ("Accept" is the success button that is not the decline one).
@@ -32,8 +40,14 @@ const CONSENT = {
   save: '.klaro .cookie-modal button.cm-btn-accept',
 };
 
+// The "resume your draft?" dialog of the Autosave Form module, and its button
+// that throws the draft away.
+const AUTOSAVE_DIALOG = '.ui-dialog.autosave-dialog, .ui-dialog:has(.autosave-form-dialog), .ui-dialog:has-text("resume")';
+const AUTOSAVE_REJECT = /^(No|Discard|Reject)\b/;
+
 const KLARO_SETTINGS_PATH = '/admin/config/user-interface/klaro';
 const KLARO_SERVICES_PATH = '/admin/config/user-interface/klaro/services';
+const CONSENT_ADMIN_HINT = 'log in first as a user who may administer the consent manager: Given I am a logged in user with the "admin" user';
 
 /**
  * The consents Klaro stored for the visitor, read from its cookie (named
@@ -45,7 +59,7 @@ const KLARO_SERVICES_PATH = '/admin/config/user-interface/klaro/services';
  */
 async function storedConsent(world) {
   const name = (world.parameters && world.parameters.consentCookieName) || 'klaro';
-  const cookies = await world.context.cookies().catch(() => []);
+  const cookies = await world.context.cookies();
   const cookie = cookies.find((c) => c.name === name);
   if (!cookie) return null;
   try {
@@ -76,33 +90,36 @@ function describeConsent(consent) {
  * `worldParameters.acceptCookieConsent: false` (KEEP_COOKIE_CONSENT=1)
  * keeps the dialog, for the scenarios about it.
  */
-Before({ order: 20 }, async function () {
+Before(async function () {
   if (!this.parameters || this.parameters.acceptCookieConsent === false) return;
   if (!this.context || !this.launchUrl) return;
+  let url;
+  try {
+    url = new URL(this.launchUrl).origin;
+  } catch (e) {
+    return; // A launch URL without a host: nothing to pre-accept.
+  }
   // Klaro keeps the consents in a cookie named "klaro" (Drupal CMS's
   // configuration); a stored consent, whatever it says, counts as "the
   // visitor answered", so the notice stays away. Every service is accepted.
-  try {
-    await this.context.addCookies([{
-      name: 'klaro',
-      value: encodeURIComponent(JSON.stringify({ klaro: true, cms: true, matomo: true, ga: true, gtm: true })),
-      url: this.launchUrl,
-    }]);
-  } catch (e) { /* a launch URL without a host; nothing to pre-accept */ }
+  await this.context.addCookies([{
+    name: 'klaro',
+    value: encodeURIComponent(JSON.stringify({ klaro: true, cms: true, matomo: true, ga: true, gtm: true })),
+    url,
+  }]);
 });
 
 /**
- * Discard the "resume your draft?" dialog the Autosave Form module shows on
- * a node form that was left mid-edit by an earlier scenario, so the form
- * stays usable; the dialog otherwise intercepts the next click.
+ * Throw away the draft the Autosave Form module offers to resume on a node
+ * form that an earlier scenario left mid-edit, whenever its dialog stands in
+ * the way of an action: Playwright runs this handler when the dialog shows
+ * before a click or a fill, the way a person closes it first. Registered on
+ * every page the World opens.
  */
-AfterStep(async function () {
-  if (!this.page) return;
-  if (!/\/node\/(add|\d+\/edit)/.test(this.page.url())) return;
-  const dialog = this.page.locator('.ui-dialog.autosave-dialog, .ui-dialog:has(.autosave-form-dialog), .ui-dialog:has-text("resume")').first();
-  if (!(await dialog.isVisible({ timeout: 300 }).catch(() => false))) return;
-  const reject = dialog.locator('button:has-text("No"), button:has-text("Discard"), button:has-text("Reject"), .ui-dialog-buttonset button').first();
-  if (await reject.count()) await robustClick(reject);
+onNewPage(async (world, page) => {
+  await page.addLocatorHandler(page.locator(AUTOSAVE_DIALOG).first(), async (dialog) => {
+    await clickLocator(page, dialog.getByRole('button', { name: AUTOSAVE_REJECT }).first(), 'the "No" button of the resume-draft dialog', { world });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -122,8 +139,13 @@ AfterStep(async function () {
  * Example #5: Then I should see the cookie consent banner
  *
  */
-Then(/^(I |we )*should( not)* see the cookie consent (?:dialog|banner|notice)$/, async function (pronounCase, notCase) {
-  await assertPresence(this.page.locator(CONSENT.dialog).first(), notCase, 'the cookie consent dialog (".klaro")');
+Then(/^(?:I |we )*should( not)* see the cookie consent (?:dialog|banner|notice)$/, async function (notCase) {
+  await assertPresence(this.page.locator(CONSENT.dialog).first(), notCase, 'the cookie consent dialog (".klaro")', {
+    world: this,
+    hint: notCase
+      ? 'answer it first: When I accept the cookie consent'
+      : 'the suite accepts the consent before every scenario: set KEEP_COOKIE_CONSENT=1, or Given the cookie consent is not given yet',
+  });
 });
 
 /**
@@ -137,17 +159,24 @@ Then(/^(I |we )*should( not)* see the cookie consent (?:dialog|banner|notice)$/,
  * Example #5: When I accept all cookies
  *
  */
-When(/^(I |we )*(accept|decline) (?:the cookie consent|all cookies)$/, async function (pronounCase, choice) {
+When(/^(?:I |we )*(accept|decline) (?:the cookie consent|all cookies)$/, async function (choice) {
   const button = this.page.locator(choice === 'accept' ? CONSENT.accept : CONSENT.decline).first();
-  await waitForState(button, 'visible', `Expected the cookie consent dialog with its "${choice}" button`);
-  await robustClick(button);
-  await this.page.locator(CONSENT.dialog).first().waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {});
+  await waitForState(button, 'visible', `Expected the cookie consent dialog with its "${choice}" button.`, {
+    world: this,
+    hint: 'the suite accepts the consent before every scenario: Given the cookie consent is not given yet',
+  });
+  await press(this, button, choice === 'accept' ? 'Accept' : 'Decline');
+  await waitForState(this.page.locator(CONSENT.notice).first(), 'hidden', 'Expected the cookie consent notice to close after the answer.', {
+    world: this,
+    hint: 'the consent manager closes its notice once the visitor answered; a script error of the page keeps it open.',
+  });
   await waitForPageLoad(this.page, budget(this));
 });
 
 /**
- * Forget the stored cookie consent and reload, so the dialog shows again
- * for the scenarios about it (the suite pre-accepts it otherwise).
+ * Forget the stored cookie consent and load the page again, so the dialog
+ * shows again for the scenarios about it (the suite pre-accepts it
+ * otherwise).
  *
  * Example #1: Given the cookie consent is not given yet
  * Example #2: Given the cookie consent was not given yet
@@ -158,20 +187,19 @@ When(/^(I |we )*(accept|decline) (?:the cookie consent|all cookies)$/, async fun
  */
 Given(/^the cookie consent (?:is|was|has been) (?:not given yet|reset)$/, async function () {
   // Drop the consent cookie (and anything Klaro may keep in storage), then
-  // reload so the notice renders again.
-  const cookies = await this.context.cookies().catch(() => []);
+  // load the page again so the notice renders.
+  const cookies = await this.context.cookies();
   const kept = cookies.filter((c) => !/klaro/i.test(c.name));
   if (kept.length !== cookies.length) {
     await this.context.clearCookies();
-    if (kept.length) await this.context.addCookies(kept).catch(() => {});
+    if (kept.length) await this.context.addCookies(kept);
   }
+  if (!/^https?:/.test(this.page.url())) return;
   await this.page.evaluate(() => {
     try { window.localStorage.removeItem('klaro'); } catch (e) { /* storage may be unavailable */ }
-  }).catch(() => {});
-  if (/^https?:/.test(this.page.url())) {
-    await this.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
-    await waitForPageLoad(this.page, budget(this));
-  }
+  });
+  await gotoUrl(this.page, this.page.url());
+  await waitForPageLoad(this.page, budget(this));
 });
 
 // ---------------------------------------------------------------------------
@@ -191,23 +219,23 @@ Given(/^the cookie consent (?:is|was|has been) (?:not given yet|reset)$/, async 
  * Example #5: When I open my privacy settings
  *
  */
-When(/^(I |we )*open (?:the consent settings|the privacy settings|my privacy settings|our privacy settings)$/, async function (pronounCase) {
+When(/^(?:I |we )*open (?:the consent settings|the privacy settings|my privacy settings|our privacy settings)$/, async function () {
   const settings = this.page.locator(CONSENT.settings).first();
-  if (!(await settings.isVisible().catch(() => false))) {
-    const customize = this.page.locator(CONSENT.customize).first();
-    const reopen = this.page.locator(CONSENT.reopen).first();
-    try {
-      await customize.or(reopen).first().waitFor({ state: 'visible', timeout: 15000 });
-    } catch (error) {
-      throw friendly({
-        message: 'The page offers no way to open the consent settings.',
-        cause: `neither the notice's "Customize" link nor a "My privacy settings" link is on ${this.page.url()}`,
-        hint: 'The consent manager must not be silent, and the footer menu must keep its "My privacy settings" link.',
-      });
-    }
-    await robustClick((await customize.isVisible().catch(() => false)) ? customize : reopen);
+  const customize = this.page.locator(CONSENT.customize).first();
+  const reopen = this.page.locator(CONSENT.reopen).first();
+  // Wait for one of the three, then decide from what the page shows.
+  await waitOrFail(this, settings.or(customize).or(reopen).first(), 'visible', waitBudget(this, 'step'), {
+    message: 'The page offers no way to open the consent settings.',
+    found: 'neither the notice\'s "Customize" link nor a "My privacy settings" link',
+    hint: 'the consent manager must not be silent (Then the consent dialog mode should not be "silent"), and the footer menu must keep its "My privacy settings" link.',
+  });
+  if (!(await settings.isVisible())) {
+    await press(this, (await customize.isVisible()) ? customize : reopen, 'Customize');
   }
-  await waitForState(settings, 'visible', 'Expected the consent settings to open');
+  await waitForState(settings, 'visible', 'Expected the consent settings to open.', {
+    world: this,
+    hint: 'the consent manager opens its settings from "Customize" or "My privacy settings".',
+  });
 });
 
 /**
@@ -224,9 +252,12 @@ When(/^(I |we )*open (?:the consent settings|the privacy settings|my privacy set
  * Example #5: When I allow the "matomo" service in the consent settings
  *
  */
-When(/^(I |we )*(allow|refuse) the "([^"]*)" service in the consent settings$/, async function (pronounCase, choice, service) {
+When(/^(?:I |we )*(allow|refuse) the "([^"]*)" service in the consent settings$/, async function (choice, service) {
   const settings = this.page.locator(CONSENT.settings).first();
-  await waitForState(settings, 'visible', 'Expected the consent settings to be open ("I open the consent settings")');
+  await waitForState(settings, 'visible', 'Expected the consent settings to be open.', {
+    world: this,
+    hint: 'open them first: When I open the consent settings',
+  });
   const found = await settings.evaluate((root, wanted) => {
     const key = wanted.trim().toLowerCase();
     const items = [...root.querySelectorAll('li.cm-service')].map((li) => {
@@ -238,29 +269,37 @@ When(/^(I |we )*(allow|refuse) the "([^"]*)" service in the consent settings$/, 
     return { match: match || null, names: items.map((i) => i.name) };
   }, service);
   if (!found.match) {
-    throw friendly({
+    throw fail(this, {
       message: `The consent settings list no "${service}" service.`,
-      cause: `services listed: ${found.names.join(', ') || 'none'}`,
-      hint: 'A service shows here once it is enabled in the consent manager (Configuration, User interface, Klaro!).',
+      cause: `the services are: ${found.names.join(', ') || 'none'}`,
+      hint: 'a service shows here once it is enabled in the consent manager (Configuration, User interface, Klaro!).',
     });
   }
   if (found.match.disabled) {
-    throw friendly({
+    throw fail(this, {
       message: `The "${found.match.name}" service is always required, so the visitor cannot ${choice} it.`,
+      hint: 'a required service is always on; test an optional one, such as "Matomo".',
     });
   }
   const input = settings.locator(`[id="${found.match.id}"]`);
   const label = settings.locator(`label[for="${found.match.id}"]`);
-  if (!(await label.isVisible().catch(() => false))) {
-    // Unfold the purpose the service belongs to.
-    await settings.locator(`li.cm-purpose:has([id="${found.match.id}"]) .cm-caret a`).first().click();
-    await waitForState(label, 'visible', `Expected the "${found.match.name}" service to show after unfolding its purpose`);
+  // The settings are open (waited for above): a folded purpose hides its services.
+  if (!(await label.isVisible())) {
+    await press(this, settings.locator(`li.cm-purpose:has([id="${found.match.id}"]) .cm-caret a`).first(), `the purpose of "${found.match.name}"`);
+    await waitForState(label, 'visible', `Expected the "${found.match.name}" service to show after unfolding its purpose.`, {
+      world: this,
+      hint: 'the consent settings group the services by purpose.',
+    });
   }
-  const want = choice === 'allow';
-  if ((await input.isChecked()) !== want) await label.click();
-  if ((await input.isChecked()) !== want) throw friendly({
-message: `The "${found.match.name}" service did not switch ${want ? 'on' : 'off'} in the consent settings.`,
-});
+  try {
+    await setChecked(input, choice === 'allow', { timeout: waitBudget(this, 'lookup') });
+  } catch (error) {
+    throw fail(this, {
+      message: `The "${found.match.name}" service did not switch ${choice === 'allow' ? 'on' : 'off'} in the consent settings.`,
+      cause: error,
+      hint: 'the switch is the label of the service; a script error of the page keeps it as it was.',
+    });
+  }
 });
 
 /**
@@ -274,11 +313,17 @@ message: `The "${found.match.name}" service did not switch ${want ? 'on' : 'off'
  * Example #5: When I save my privacy settings
  *
  */
-When(/^(I |we )*save (?:the consent settings|the privacy settings|my privacy settings|our privacy settings)$/, async function (pronounCase) {
+When(/^(?:I |we )*save (?:the consent settings|the privacy settings|my privacy settings|our privacy settings)$/, async function () {
   const save = this.page.locator(CONSENT.save).first();
-  await waitForState(save, 'visible', 'Expected the consent settings with their "Accept selected" button ("I open the consent settings")');
-  await robustClick(save);
-  await waitForState(this.page.locator(CONSENT.settings).first(), 'hidden', 'Expected the consent settings to close after saving');
+  await waitForState(save, 'visible', 'Expected the consent settings with their "Accept selected" button.', {
+    world: this,
+    hint: 'open them first: When I open the consent settings',
+  });
+  await press(this, save, 'Accept selected');
+  await waitForState(this.page.locator(CONSENT.settings).first(), 'hidden', 'Expected the consent settings to close after saving.', {
+    world: this,
+    hint: 'the consent manager closes its settings once they are saved; a script error of the page keeps them open.',
+  });
   await waitForPageLoad(this.page, budget(this));
 });
 
@@ -299,23 +344,13 @@ When(/^(I |we )*save (?:the consent settings|the privacy settings|my privacy set
 Then(/^the consent for the "([^"]*)" service should( not)* be given$/, async function (service, notCase) {
   const key = service.trim();
   const want = !notCase;
-  // The consent manager writes its cookie right after the click: read it
-  // until it says what is expected, within a short budget.
-  let consent = await storedConsent(this);
-  let ok = Boolean(consent && consent[key]) === want;
-  const deadline = Date.now() + 5000;
-  while (!ok && Date.now() < deadline) {
-    await smartSettle(this.page, 250);
-    consent = await storedConsent(this);
-    ok = Boolean(consent && consent[key]) === want;
-  }
-  if (!ok) throw friendly({
-message: want
-? `Expected the consent for the "${key}" service to be given.`
-: `Expected the consent for the "${key}" service not to be given.`,
-cause: describeConsent(consent),
-hint: 'Use the machine name of the service, as the consent manager lists it (Configuration, User interface, Klaro!, Manage).',
-});
+  // The consent manager writes its cookie right after the click.
+  await eventually(this, () => storedConsent(this), (consent) => Boolean(consent && consent[key]) === want, {
+    timeout: waitBudget(this, 'lookup'),
+    message: want ? `Expected the consent for the "${key}" service to be given.` : `Expected the consent for the "${key}" service not to be given.`,
+    found: describeConsent,
+    hint: 'use the machine name of the service, as the consent manager lists it (Configuration, User interface, Klaro!, Manage).',
+  });
 });
 
 /**
@@ -331,11 +366,12 @@ hint: 'Use the machine name of the service, as the consent manager lists it (Con
  *
  */
 Then(/^the (?:visitor's )?cookie consent should( not)* be stored$/, async function (notCase) {
-  const consent = await storedConsent(this);
-  if (!(notCase ? !consent : Boolean(consent))) throw friendly({
-message: notCase ? 'Expected no stored cookie consent.' : 'Expected a stored cookie consent.',
-cause: describeConsent(consent),
-});
+  await eventually(this, () => storedConsent(this), (consent) => (notCase ? !consent : Boolean(consent)), {
+    timeout: waitBudget(this, 'lookup'),
+    message: notCase ? 'Expected no stored cookie consent.' : 'Expected a stored cookie consent.',
+    found: describeConsent,
+    hint: notCase ? 'forget it first: Given the cookie consent is not given yet' : 'answer the dialog first: When I accept the cookie consent',
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -351,16 +387,11 @@ cause: describeConsent(consent),
 async function readDialogModes(world) {
   await navigate(world, KLARO_SETTINGS_PATH);
   const radios = world.page.locator('input[name="dialog_mode"]');
-  try {
-    await radios.first().waitFor({ state: 'attached', timeout: 15000 });
-  } catch (error) {
-    const title = ((await world.page.locator('h1').first().innerText({ timeout: 1000 }).catch(() => '')) || '').trim();
-    throw friendly({
-      message: 'The settings of the consent manager did not open.',
-      cause: `${world.page.url()} shows "${title}"`,
-      hint: 'Log in first as a user who may administer the consent manager; the klaro module must be installed.',
-    });
-  }
+  await waitOrFail(world, radios.first(), 'attached', waitBudget(world, 'step'), {
+    message: 'The settings of the consent manager did not open.',
+    found: async () => `the page shows ${await regionText(world.page.locator('h1').first())}`,
+    hint: `${CONSENT_ADMIN_HINT}; the klaro module must be installed.`,
+  });
   return radios.evaluateAll((inputs) => inputs.map((input) => ({
     value: input.value,
     label: ((input.labels && input.labels[0] && input.labels[0].textContent) || '').replace(/\s+/g, ' ').trim(),
@@ -370,17 +401,27 @@ async function readDialogModes(world) {
 
 /**
  * Find a dialog mode by its machine name ("silent", "notice",
- * "notice_modal", "manager") or the start of its label ("Notice dialog").
+ * "notice_modal", "manager") or the start of its label ("Notice dialog"),
+ * or fail with the modes there are.
  *
+ * @param {object} world
  * @param {Array<{value: string, label: string, checked: boolean}>} modes
  * @param {string} wanted
- * @returns {{value: string, label: string, checked: boolean}|undefined}
+ * @returns {{value: string, label: string, checked: boolean}}
  */
-function findDialogMode(modes, wanted) {
+function requireDialogMode(world, modes, wanted) {
   const key = wanted.trim().toLowerCase();
-  return modes.find((m) => m.value.toLowerCase() === key)
+  const mode = modes.find((m) => m.value.toLowerCase() === key)
     || modes.find((m) => m.label.toLowerCase() === key)
     || modes.find((m) => m.label.toLowerCase().startsWith(key));
+  if (!mode) {
+    throw fail(world, {
+      message: `The consent manager has no dialog mode "${wanted}".`,
+      cause: `the modes are: ${modes.map((m) => `${m.value} ("${m.label}")`).join(', ')}`,
+      hint: 'give the machine name of a mode, or the start of its label.',
+    });
+  }
+  return mode;
 }
 
 /**
@@ -399,20 +440,14 @@ function findDialogMode(modes, wanted) {
  */
 Then(/^the consent dialog mode should( not)* be "([^"]*)"$/, async function (notCase, wanted) {
   const modes = await readDialogModes(this);
-  const mode = findDialogMode(modes, wanted);
-  if (!mode) {
-    throw friendly({
-      message: `The consent manager has no dialog mode "${wanted}".`,
-      cause: `modes: ${modes.map((m) => `${m.value} ("${m.label}")`).join(', ')}`,
-    });
-  }
+  const mode = requireDialogMode(this, modes, wanted);
+  if (notCase ? !mode.checked : mode.checked) return;
   const current = modes.find((m) => m.checked);
-  if (!(notCase ? !mode.checked : mode.checked)) throw friendly({
-message: notCase
-? `The consent dialog mode is "${mode.value}", which was not expected.`
-: `The consent dialog mode is not "${mode.value}".`,
-cause: `the mode is ${current ? `"${current.value}" ("${current.label}")` : 'not set'}`,
-});
+  throw fail(this, {
+    message: notCase ? `The consent dialog mode is "${mode.value}", which was not expected.` : `The consent dialog mode is not "${mode.value}".`,
+    cause: `the mode is ${current ? `"${current.value}" ("${current.label}")` : 'not set'}`,
+    hint: `set it first: When I set the consent dialog mode to "${notCase ? 'notice' : mode.value}"`,
+  });
 });
 
 /**
@@ -426,21 +461,15 @@ cause: `the mode is ${current ? `"${current.value}" ("${current.label}")` : 'not
  * Example #5: When I set the consent dialog mode to "Notice dialog"
  *
  */
-When(/^(I |we )*set the consent dialog mode to "([^"]*)"$/, async function (pronounCase, wanted) {
+When(/^(?:I |we )*set the consent dialog mode to "([^"]*)"$/, async function (wanted) {
   const modes = await readDialogModes(this);
-  const mode = findDialogMode(modes, wanted);
-  if (!mode) {
-    throw friendly({
-      message: `The consent manager has no dialog mode "${wanted}".`,
-      cause: `modes: ${modes.map((m) => `${m.value} ("${m.label}")`).join(', ')}`,
-    });
-  }
-  await this.page.locator(`input[name="dialog_mode"][value="${mode.value}"]`).check({ force: true });
-  await Promise.all([
-    this.page.waitForLoadState('domcontentloaded'),
-    robustClick(this.page.locator('[data-drupal-selector="gin-sticky-edit-submit"], #edit-submit:visible').first()),
-  ]);
-  await waitForState(this.page.locator('.messages--status').first(), 'visible', 'Expected the consent manager to confirm that its settings were saved');
+  const mode = requireDialogMode(this, modes, wanted);
+  await setChecked(this.page.locator(`input[name="dialog_mode"][value="${mode.value}"]`), true, { timeout: waitBudget(this, 'lookup') });
+  await press(this, this.page.locator('[data-drupal-selector="gin-sticky-edit-submit"], #edit-submit:visible').first(), 'Save configuration');
+  await waitForState(this.page.locator('.messages--status, [data-drupal-messages] [role="status"]').first(), 'visible', 'Expected the consent manager to confirm that its settings were saved.', {
+    world: this,
+    hint: 'a value the form refuses is named next to its field.',
+  });
   await waitForPageLoad(this.page, budget(this));
 });
 
@@ -460,29 +489,30 @@ When(/^(I |we )*set the consent dialog mode to "([^"]*)"$/, async function (pron
  */
 Then(/^the "([^"]*)" consent service should be (enabled|disabled)$/, async function (service, expected) {
   if (!this.page.url().includes(KLARO_SERVICES_PATH)) await navigate(this, KLARO_SERVICES_PATH);
-  const rows = await this.page.locator('table tbody tr').evaluateAll((trs) => trs.map((tr) => {
+  const rows = this.page.locator('table tbody tr');
+  await waitOrFail(this, rows.first(), 'attached', waitBudget(this, 'step'), {
+    message: 'The services of the consent manager did not open.',
+    found: async () => `the page shows ${await regionText(this.page.locator('h1').first())}`,
+    hint: CONSENT_ADMIN_HINT,
+  });
+  const listed = await rows.evaluateAll((trs) => trs.map((tr) => {
     const cells = [...tr.cells].map((c) => c.innerText.replace(/\s+/g, ' ').trim());
     return { status: cells[0] || '', name: cells[1] || '' };
   }));
-  if (!rows.length) {
-    const title = ((await this.page.locator('h1').first().innerText({ timeout: 1000 }).catch(() => '')) || '').trim();
-    throw friendly({
-      message: 'The services of the consent manager did not open.',
-      cause: `${this.page.url()} shows "${title}"`,
-      hint: 'Log in first as a user who may administer the consent manager.',
-    });
-  }
-  const row = rows.find((r) => r.name === service.trim());
+  const row = listed.find((r) => r.name === service.trim());
   if (!row) {
-    throw friendly({
+    throw fail(this, {
       message: `The consent manager has no "${service}" service.`,
-      cause: `services: ${rows.map((r) => r.name).join(', ')}`,
+      cause: `the services are: ${listed.map((r) => r.name).join(', ')}`,
+      hint: 'use the name the "Manage" tab lists.',
     });
   }
-  if (row.status.toLowerCase() !== expected) throw friendly({
-message: `Expected the "${service}" consent service to be ${expected}.`,
-cause: `it is ${row.status.toLowerCase()}; enabled services: ${rows.filter((r) => /^enabled$/i.test(r.status)).map((r) => r.name).join(', ') || 'none'}`,
-});
+  if (row.status.toLowerCase() === expected) return;
+  throw fail(this, {
+    message: `Expected the "${service}" consent service to be ${expected}.`,
+    cause: `it is ${row.status.toLowerCase()}; the enabled services are: ${listed.filter((r) => /^enabled$/i.test(r.status)).map((r) => r.name).join(', ') || 'none'}`,
+    hint: 'a service is enabled or disabled in Configuration, User interface, Klaro!, Manage.',
+  });
 });
 
 module.exports = { CONSENT, storedConsent };

@@ -1,8 +1,8 @@
 @a11y
 Feature: Accessibility
   As a site owner
-  I want the front page, a Canvas page and the login page audited
-  So that what Drupal CMS and Canvas render stays usable for everyone
+  I want the front page, a builder page and the login page audited
+  So that what Drupal CMS and the page builder render stays usable for everyone
 
   Background:
     Given the site template is "drupal_cms_starter"
@@ -21,7 +21,7 @@ Feature: Accessibility
     And every button should have an accessible name
     And the page should have no critical accessibility violations
 
-  # The content of the page is what Canvas renders; the header and the footer
+  # The content of the page is what the page builder renders; the header and the footer
   # come from the theme.
   Scenario: The content of the front page passes the accessibility audit
     Given I am not logged in
@@ -30,13 +30,13 @@ Feature: Accessibility
     And the element "main" should not violate the accessibility rule "color-contrast"
     And the element "main" should not violate the accessibility rule "link-name"
 
-  Scenario: A Canvas page built from components passes the audit
+  Scenario: A builder page built from components passes the audit
     Given I am a logged in user with the "admin" user
-    And there is a new Canvas page "Canvas accessible page" at "/canvas-accessible-page"
-    When I add the "Heading" component to the bottom of the "Canvas accessible page" Canvas page:
+    And there is a new builder page "Builder accessible page" at "/canvas-accessible-page"
+    When I add the "Heading" component to the bottom of the "Builder accessible page" builder page:
       | heading_text | An accessible heading |
       | level        | 1                     |
-    And I add the "Text" component to the bottom of the "Canvas accessible page" Canvas page and publish it
+    And I add the "Text" component to the bottom of the "Builder accessible page" builder page and publish it
     Given I am not logged in
     And I am on "/canvas-accessible-page"
     Then the response status code should be 200
@@ -46,9 +46,9 @@ Feature: Accessibility
     And the element "main" should pass an accessibility audit
     And the page should have no critical accessibility violations
     Given I am a logged in user with the "admin" user
-    When I delete the "Canvas accessible page" Canvas page
-    And I purge "Canvas accessible page" from the Canvas pages trash
-    Then the Canvas pages trash should not hold "Canvas accessible page"
+    When I delete the "Builder accessible page" builder page
+    And I purge "Builder accessible page" from the builder pages trash
+    Then the builder pages trash should not hold "Builder accessible page"
 
   Scenario: The login page has labelled fields and no serious violation
     Given I am not logged in

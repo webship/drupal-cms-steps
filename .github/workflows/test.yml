@@ -35,9 +35,10 @@ env:
 
 jobs:
   cucumber:
-    name: Drupal CMS ${{ matrix.cms }} (core ${{ matrix.core }}), ${{ matrix.name }}
+    name: Drupal CMS ${{ matrix.cms }} (core ${{ matrix.core }}), ${{ matrix.name }}, Node ${{ matrix.node }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Two runs of the suite and the must-fail lane.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -46,6 +47,9 @@ jobs:
         # release supports core 12 yet; its lane comes with the first one.
         cms: ['2.2', '2.3']
         name: ['Starter site template', 'Starter with the Forms and Search recipes', 'Blank site template']
+        # Node.js 24 in every lane; Node.js 26 in the lane below, so both LTS
+        # lines run the whole suite.
+        node: ['24']
         include:
           - cms: '2.2'
             core: '11.4'
@@ -68,6 +72,15 @@ jobs:
             template: drupal_cms_blank
             package: drupal/drupal_cms_blank
             recipes: ''
+          # Node.js 26: the newest Drupal CMS, the Starter template with the
+          # add-on recipes, so every step of the pack runs on it.
+          - cms: '2.3'
+            core: '11.5'
+            name: Starter with the Forms and Search recipes
+            template: drupal_cms_starter
+            package: ''
+            recipes: drupal_cms_forms,drupal_cms_search
+            node: '26'
     env:
       DRUPAL_SITE_TEMPLATE: ${{ matrix.template }}
       DRUPAL_SITE_TEMPLATE_PACKAGE: ${{ matrix.package }}
@@ -78,7 +91,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node }}
 
       - name: Install dependencies
         run: npm install
@@ -126,16 +139,35 @@ jobs:
       - name: Check the step examples and feature steps against the definitions
         run: npm run test:examples
 
+      - name: Check that every phrase of the last release still resolves, and no phrase names a platform
+        run: npm run test:phrases
 
       - name: Check that a feature named on the command line runs alone
-
         run: npm run test:paths
 
       - name: Run cucumber dry-run (no ambiguous/undefined steps across webship-js, the core pack and this pack)
         run: npm run test:dry
 
+      # A second green run, and the same counts after it, prove the suite
+      # leaves the site as it found it: what a scenario creates, it removes.
+      - name: Count what the suite touches on the built site
+        run: tests/seed/counts.sh | tee "$RUNNER_TEMP/counts-built.txt"
+
       - name: Run Drupal CMS step tests
         run: npm test
+
+      - name: Run Drupal CMS step tests a second time
+        run: WEBSHIP_REPORT_DISABLE=1 npx cucumber-js --config cucumber.js --format summary --format json:tests/reports/cucumber_report_second_run.json
+
+      - name: Check the two runs left the site's counts as they were
+        run: |
+          tests/seed/counts.sh > "$RUNNER_TEMP/counts-run.txt"
+          diff -u "$RUNNER_TEMP/counts-built.txt" "$RUNNER_TEMP/counts-run.txt"
+
+      # Each scenario of tests/must-fail fails at its last step with the
+      # message it announces, the page and a hint (tests/check-must-fail.js).
+      - name: Check the steps fail as they must, with a page and a hint
+        run: npm run test:must-fail
 
       - name: Show DDEV logs
         if: always()
@@ -146,7 +178,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cucumber-report-cms-${{ matrix.cms }}-${{ strategy.job-index }}
+          name: cucumber-report-cms-${{ matrix.cms }}-node-${{ matrix.node }}-${{ strategy.job-index }}
           path: |
             tests/reports/
             screenshots/
