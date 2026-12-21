@@ -452,24 +452,16 @@ async function openLibrary(scope) {
     message: 'The page builder is not open.',
     hint: 'open a page first: When I open the "Home" builder page in the editor',
   });
-  if (!(await isToggledOn(button))) await press(world, button, 'Library');
-  await waitOrFail(world, page.getByTestId('canvas-library-components-tab-select'), 'visible', waitBudget(world, 'step'), {
+  // The side menu's buttons toggle their panel: pressed while the panel is
+  // open, it closes it. The editor is up (its button is shown), so what the
+  // panel shows now decides.
+  const tabs = page.getByTestId('canvas-library-components-tab-select');
+  if (!(await tabs.isVisible())) await press(world, button, 'Library');
+  await waitOrFail(world, tabs, 'visible', waitBudget(world, 'step'), {
     message: 'The Library panel of the page builder did not open.',
     found: () => regionText(page.getByTestId('canvas-primary-panel')),
     hint: 'the side menu of the page builder offers: Library, Layers, Code, Pages, Templates, Brand kit.',
   });
-}
-
-/**
- * Whether a toggle button of the editor's side menu is on (its panel open),
- * from what the button states about itself.
- *
- * @param {import('playwright').Locator} button
- * @returns {Promise<boolean>}
- */
-async function isToggledOn(button) {
-  const [pressed, state] = await Promise.all([button.getAttribute('aria-pressed'), button.getAttribute('data-state')]);
-  return pressed === 'true' || state === 'on' || state === 'open' || state === 'active';
 }
 
 // ---------------------------------------------------------------------------
@@ -1099,7 +1091,6 @@ module.exports = {
   publishPending,
   openLibrary,
   libraryButton,
-  isToggledOn,
   waitForEditor,
   startPublish,
 };

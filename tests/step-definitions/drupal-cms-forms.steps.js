@@ -142,7 +142,8 @@ Then(/^(?:I |we )*should( not)* see the form confirmation(?: "([^"]*)")?$/, asyn
  */
 Then(/^the "([^"]*)" form should have (at least )?(\d+) submissions?$/, async function (title, atLeast, expected) {
   const row = await webformRow(this, title);
-  const head = await readTexts(this.page.locator('table thead').first().locator('th'));
+  // Every header cell counts, the empty ones too, so the index is the column's.
+  const head = (await this.page.locator('table thead').first().locator('th').allInnerTexts()).map((h) => h.trim());
   const column = head.findIndex((h) => /^Results/i.test(h));
   const cell = column >= 0 ? row.locator('td').nth(column) : row.locator('a[href*="/results/submissions"]').first();
   const count = parseInt(((await cell.innerText({ timeout: waitBudget(this, 'lookup') })).match(/\d+/) || ['0'])[0], 10);

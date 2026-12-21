@@ -28,7 +28,7 @@ const {
   navigate,
   fail,
 } = require('@webship-js/drupal-core-steps/tests/step-definitions/drupal-helpers');
-const { canvasRequest, libraryButton, isToggledOn, waitForEditor, startPublish } = require('./drupal-canvas.steps');
+const { canvasRequest, libraryButton, waitForEditor, startPublish } = require('./drupal-canvas.steps');
 const {
   editorWait,
   inEditorTime,
@@ -75,11 +75,15 @@ async function openPanel(scope, name) {
   const button = name === 'Library'
     ? libraryButton(page)
     : page.getByTestId('canvas-side-menu').getByRole('button', { name, exact: true });
-  if (!(await isToggledOn(button))) {
+  const panel = page.getByTestId('canvas-primary-panel');
+  const heading = panel.locator('h4').filter({ hasText: exactText(name) }).first();
+  // The side menu's buttons toggle their panel: pressed while the panel is
+  // open, it closes it. The editor is up (checked above), so what the panel
+  // shows now decides.
+  if (!(await heading.isVisible())) {
     await press(world, button, name, { hint: `the side menu of the page builder offers: ${PANELS.join(', ')}.` });
   }
-  const panel = page.getByTestId('canvas-primary-panel');
-  await waitOrFail(world, panel.locator('h4').filter({ hasText: exactText(name) }).first(), 'visible', waitBudget(world, 'step'), {
+  await waitOrFail(world, heading, 'visible', waitBudget(world, 'step'), {
     message: `The "${name}" panel of the page builder did not open.`,
     found: () => regionText(panel),
     hint: `the side menu of the page builder offers: ${PANELS.join(', ')}.`,
