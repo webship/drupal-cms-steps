@@ -6,12 +6,12 @@ Feature: The trash
   Background:
     Given the site template is "drupal_cms_starter"
 
-  Scenario: The trash has a listing for content and one for Canvas pages
+  Scenario: The trash has a listing for content and one for builder pages
     Given I am a logged in user with the "admin" user
     And I am on the content trash
     Then I should see the page title "Trash"
     And the path should be "/admin/content/trash"
-    Given I am on the Canvas pages trash
+    Given I am on the builder pages trash
     Then I should see the page title "Trash"
     And the path should be "/admin/content/trash/canvas_page"
 
@@ -24,7 +24,7 @@ Feature: The trash
     Then I should see a status message "Webship trash page has been created."
     When I delete the content item I am viewing
     Then the content trash should hold "Webship trash page"
-    And the Canvas pages trash should not hold "Webship trash page"
+    And the builder pages trash should not hold "Webship trash page"
     When I restore "Webship trash page" from the content trash
     Then the content trash should not hold "Webship trash page"
     When I am on the content overview page

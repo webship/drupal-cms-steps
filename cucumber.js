@@ -135,8 +135,26 @@ module.exports = {
         },
       },
 
+      // ---------------------------------------------------------------------
+      // Wait lengths (milliseconds). Every wait of the pack, and of the core
+      // pack and webship-js under it, comes from here: `lookup` for an element
+      // that is already on the page, `step` for one a step brings, `page` for
+      // a page or a request. Raise them on a slow runner, not in a step.
+      // ---------------------------------------------------------------------
+      timeouts: {
+        lookup: parseInt(process.env.WEBSHIP_WAIT_LOOKUP || '5000', 10),
+        step: parseInt(process.env.WEBSHIP_WAIT_STEP || '10000', 10),
+        page: parseInt(process.env.WEBSHIP_WAIT_PAGE || '30000', 10),
+      },
+
+      // How long the page builder gets to boot, publish or upload
+      // (milliseconds): its editor is a React application that loads its
+      // components, its Library and the preview of the page before it takes
+      // a click. 90000 holds on a shared CI runner; DRUPAL_EDITOR_WAIT.
+      editorWait: parseInt(process.env.DRUPAL_EDITOR_WAIT || '90000', 10),
+
       // How long a page gets to settle after a navigation (milliseconds). The
-      // Gin admin theme and the Canvas editor are heavier than Claro: 3000 is
+      // Gin admin theme and the page builder are heavier than Claro: 3000 is
       // enough for the suite here, 8000 is the safer value on a slow runner.
       minWaitTime: {
         page: parseInt(process.env.WEBSHIP_PAGE_WAIT || '3000', 10),
@@ -149,7 +167,7 @@ module.exports = {
       // ---------------------------------------------------------------------
       // Named selectors. The core pack merges its preset for core's markup and
       // this pack adds tests/selectors/drupal-cms.json (the Gin admin theme,
-      // the top bar, the dashboard, the Canvas editor, the cookie consent
+      // the top bar, the dashboard, the page builder, the cookie consent
       // dialog) into every scenario. Names set here, or loaded from `files`,
       // win over both presets.
       // ---------------------------------------------------------------------

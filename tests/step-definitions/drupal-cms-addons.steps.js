@@ -11,8 +11,9 @@
 // configuration.
 
 const { Given, Then } = require('@cucumber/cucumber');
-const { friendly } = require('webship-js/tests/step-definitions/webship');
-const { navigate } = require('@webship-js/drupal-core-steps/tests/step-definitions/drupal-helpers');
+const { waitBudget } = require('webship-js/tests/step-definitions/webship');
+const { navigate, fail } = require('@webship-js/drupal-core-steps/tests/step-definitions/drupal-helpers');
+const { regionText, waitOrFail } = require('./drupal-cms-helpers');
 
 const ADDONS_PATH = '/admin/modules/browse/recommended';
 const ADDONS = {
@@ -32,16 +33,12 @@ const ADDONS = {
  */
 async function openAddons(world) {
   if (!world.page.url().includes(ADDONS_PATH)) await navigate(world, ADDONS_PATH);
-  try {
-    await world.page.locator(`${ADDONS.browser} ${ADDONS.card}`).first().waitFor({ state: 'visible', timeout: 30000 });
-  } catch (error) {
-    const title = ((await world.page.locator('h1').first().innerText({ timeout: 1000 }).catch(() => '')) || '').trim();
-    throw friendly({
-      message: 'The recommended add-ons did not load.',
-      cause: `${world.page.url()} shows "${title}"`,
-      hint: 'Log in first as a user who may administer modules; the project_browser module must be installed.',
-    });
-  }
+  // Project Browser draws its cards in the browser, after the page loads.
+  await waitOrFail(world, world.page.locator(`${ADDONS.browser} ${ADDONS.card}`).first(), 'visible', waitBudget(world, 'page'), {
+    message: 'The recommended add-ons did not load.',
+    found: async () => `the page shows ${await regionText(world.page.locator('h1').first())}`,
+    hint: 'log in first as a user who may administer modules, Given I am a logged in user with the "admin" user; the project_browser module must be installed.',
+  });
 }
 
 /**
@@ -86,7 +83,7 @@ function findAddon(addons, wanted) {
  * Example #5: And we are on the recommended add-ons
  *
  */
-Given(/^(I am |we are )*on the recommended add-ons(?: page)?$/, async function (pronounCase) {
+Given(/^(?:I am |we are )*on the recommended add-ons(?: page)?$/, async function () {
   await navigate(this, ADDONS_PATH);
   await openAddons(this);
 });
@@ -106,12 +103,12 @@ Then(/^the recommended add-ons should( not)* list "([^"]*)"$/, async function (n
   await openAddons(this);
   const addons = await readAddons(this.page);
   const found = findAddon(addons, wanted);
-  if (!(notCase ? !found : Boolean(found))) throw friendly({
-message: notCase
-? `The recommended add-ons list "${wanted}", which was not expected.`
-: `The recommended add-ons do not list "${wanted}".`,
-cause: `add-ons listed: ${addons.map((a) => `${a.name} (${a.machineName})`).join(', ') || 'none'}`,
-});
+  if (notCase ? !found : Boolean(found)) return;
+  throw fail(this, {
+    message: notCase ? `The recommended add-ons list "${wanted}", which was not expected.` : `The recommended add-ons do not list "${wanted}".`,
+    cause: `the add-ons are: ${addons.map((a) => `${a.name} (${a.machineName})`).join(', ') || 'none'}`,
+    hint: 'give the name of an add-on as the screen shows it, or its recipe\'s machine name.',
+  });
 });
 
 /**
@@ -132,17 +129,18 @@ Then(/^the "([^"]*)" add-on should( not)* be installed$/, async function (wanted
   const addons = await readAddons(this.page);
   const found = findAddon(addons, wanted);
   if (!found) {
-    throw friendly({
+    throw fail(this, {
       message: `The recommended add-ons do not list "${wanted}".`,
-      cause: `add-ons listed: ${addons.map((a) => `${a.name} (${a.machineName})`).join(', ') || 'none'}`,
+      cause: `the add-ons are: ${addons.map((a) => `${a.name} (${a.machineName})`).join(', ') || 'none'}`,
+      hint: 'give the name of an add-on as the screen shows it, or its recipe\'s machine name.',
     });
   }
-  if (!(notCase ? !found.installed : found.installed)) throw friendly({
-message: notCase
-? `The "${found.name}" add-on is installed, which was not expected.`
-: `The "${found.name}" add-on is not installed.`,
-cause: `installed add-ons: ${addons.filter((a) => a.installed).map((a) => a.name).join(', ') || 'none'}`,
-});
+  if (notCase ? !found.installed : found.installed) return;
+  throw fail(this, {
+    message: notCase ? `The "${found.name}" add-on is installed, which was not expected.` : `The "${found.name}" add-on is not installed.`,
+    cause: `the installed add-ons are: ${addons.filter((a) => a.installed).map((a) => a.name).join(', ') || 'none'}`,
+    hint: notCase ? 'a recipe applied once stays installed.' : `apply its recipe first (ddev drush recipe recipes/${found.machineName}), or install it from this screen.`,
+  });
 });
 
 /**
@@ -168,14 +166,15 @@ Then(/^the installed add-ons should match (?:the recipes of the suite(?: configu
   const known = addons.map((a) => a.machineName.toLowerCase());
   const missing = configured.filter((r) => known.includes(r) && !installed.includes(r));
   const untold = installed.filter((r) => !configured.includes(r));
-  if (missing.length || untold.length) throw friendly({
-message: 'The add-ons installed on the site differ from the recipes the suite was told about.',
-cause: [
-missing.length ? `named in DRUPAL_CMS_RECIPES but not installed: ${missing.join(', ')}` : '',
-untold.length ? `installed but not named in DRUPAL_CMS_RECIPES: ${untold.join(', ')}` : '',
-].filter(Boolean).join('; '),
-hint: 'Set DRUPAL_CMS_RECIPES (worldParameters.recipes) to the recipes applied to the site, comma separated.',
-});
+  if (!missing.length && !untold.length) return;
+  throw fail(this, {
+    message: 'The add-ons installed on the site differ from the recipes the suite was told about.',
+    cause: [
+      missing.length ? `named in DRUPAL_CMS_RECIPES but not installed: ${missing.join(', ')}` : '',
+      untold.length ? `installed but not named in DRUPAL_CMS_RECIPES: ${untold.join(', ')}` : '',
+    ].filter(Boolean).join('; '),
+    hint: 'set DRUPAL_CMS_RECIPES (worldParameters.recipes) to the recipes applied to the site, comma separated.',
+  });
 });
 
 module.exports = { ADDONS, ADDONS_PATH };

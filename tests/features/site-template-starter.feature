@@ -7,12 +7,12 @@ Feature: The Starter site template
     Given the site template is "drupal_cms_starter"
     And I am a logged in user with the "admin" user
 
-  Scenario: The template records itself and ships Canvas pages
+  Scenario: The template records itself and ships builder pages
     Then the site template should be "drupal_cms_starter"
     And the site template should not be "drupal_cms_blank"
-    And the site should have at least 1 Canvas page
-    And the Canvas pattern library should not list the "Hero slider" pattern
-    And the "Home" Canvas page should exist
+    And the site should have at least 1 builder page
+    And the page builder pattern library should not list the "Hero slider" pattern
+    And the "Home" builder page should exist
 
   Scenario: The template installs its modules, theme, roles and content type
     Then the "canvas" module should be installed

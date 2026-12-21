@@ -125,9 +125,9 @@ Feature: First run
     Then I should see the dashboard
     And I should see the "Recent content" dashboard section
 
-  Scenario: The home page is a Canvas page
+  Scenario: The home page is a builder page
     Given I am a logged in user with the "admin" user
-    Then the "Home" Canvas page should exist
+    Then the "Home" builder page should exist
 ```
 
 **5. Run it.**
@@ -159,17 +159,19 @@ is skipped on a site without it.
 
 - **Logging in**: `Given I am a logged in user with the "content editor" user` (a step of the core pack, which this pack loads), and `When I log in with the email address of "content editor"`, for the email address in place of the username.
 - **Dashboard**: `Given I am on the dashboard`, `I should see the dashboard`, `I should see the "Recent content" dashboard section`.
-- **Drupal Canvas, the life of a page in the editor**: `When I add a Canvas page from the Pages listing`, `When I set the Canvas page "Title" to "Landing"`, `When I set the Canvas page "URL alias" to "/landing"`, `the Canvas editor should show the page as "Draft"`, `the Canvas editor should have 1 pending change`, `the Canvas preview should show "Welcome"`, `When I publish the Canvas page changes through the editor`, `publishing the Canvas page changes through the editor should fail with "is already in use"`, `When I discard the pending Canvas changes`, `When I delete the "Landing" page from the Canvas page list`.
-- **Drupal Canvas, panels, components and patterns**: `When I open the "Layers" panel in the Canvas editor`, `the Canvas "Templates" panel should list "Full content template"`, `When I open the "Components" tab in the Canvas Library`, `When I filter the Canvas Library by "Heading"`, `When I insert the "Heading" component from the Canvas Library`, `When I set the Canvas component option "Heading" to "Welcome"`, `When I select the "Heading" component in the Canvas Layers`, `When I duplicate the "Heading" component in the Canvas Layers`, `When I save the "Heading" component as the Canvas pattern "Page heading"`, `When I delete the "Page heading" Canvas pattern`, `When I open the "Full content template" template in the Canvas editor`, `the Canvas editor should be editing "Utility page - Full content template"`.
-- **Drupal Canvas, media**: `When I open the media library of the Canvas component option "Image"`, `When I upload "tests/fixtures/sample.png" to the media library with the alternative text "A blue sample image"`, `the Canvas component option "Image" should hold the media "sample.png"`.
-- **Drupal Canvas, authoring API** (fast setup and checks, no editor): `Given there is a new Canvas page "Landing" at "/landing"`, `When I add the "Heading" component to the bottom of the "Landing" Canvas page and publish it:` with a `| prop | value |` table, `When I create a Canvas page "..." at "/..." with the "..." component:`, `When I publish the pending Canvas changes`, `When I delete the "Landing" Canvas page`, `When I visit the "Landing" Canvas page`, `the "Landing" Canvas page should exist`, `the "Landing" Canvas page should have 2 components`, `the Canvas component library should list the "Heading" component`, `the Canvas pattern library should list the "Page heading" pattern`.
-- **Trash**: `Given I am on the Canvas pages trash`, `the content trash should hold "Old page"`, `When I restore "Old page" from the content trash`, `When I purge "Landing" from the Canvas pages trash`.
+- **The page builder (Drupal Canvas), the life of a page in the editor**: `When I add a builder page from the Pages listing`, `When I set the builder page "Title" to "Landing"`, `When I set the builder page "URL alias" to "/landing"`, `the page builder should show the page as "Draft"`, `the page builder should have 1 pending change`, `the page builder preview should show "Welcome"`, `When I publish the page builder changes through the editor`, `publishing the page builder changes through the editor should fail with "is already in use"`, `When I discard the pending page builder changes`, `When I delete the "Landing" page from the page builder page list`.
+- **The page builder, panels, components and patterns**: `When I open the "Layers" panel in the page builder`, `the page builder "Templates" panel should list "Full content template"`, `When I open the "Components" tab in the page builder Library`, `When I filter the page builder Library by "Heading"`, `When I insert the "Heading" component from the page builder Library`, `When I set the page builder component option "Heading" to "Welcome"`, `When I select the "Heading" component in the page builder Layers`, `When I duplicate the "Heading" component in the page builder Layers`, `When I save the "Heading" component as the page builder pattern "Page heading"`, `When I delete the "Page heading" page builder pattern`, `When I open the "Full content template" template in the page builder`, `the page builder should be editing "Utility page - Full content template"`.
+- **The page builder, media**: `When I open the media library of the page builder component option "Image"`, `When I upload "tests/fixtures/sample.png" to the media library with the alternative text "A blue sample image"`, `the page builder component option "Image" should hold the media "sample.png"`.
+- **The page builder, authoring API** (fast setup and checks, no editor): `Given there is a new builder page "Landing" at "/landing"`, `When I add the "Heading" component to the bottom of the "Landing" builder page and publish it:` with a `| prop | value |` table, `When I create a builder page "..." at "/..." with the "..." component:`, `When I publish the pending page builder changes`, `When I delete the "Landing" builder page`, `When I visit the "Landing" builder page`, `the "Landing" builder page should exist`, `the "Landing" builder page should have 2 components`, `the page builder component library should list the "Heading" component`, `the page builder pattern library should list the "Page heading" pattern`.
+- **Trash**: `Given I am on the builder pages trash`, `the content trash should hold "Old page"`, `When I restore "Old page" from the content trash`, `When I purge "Landing" from the builder pages trash`.
 - **Cookie consent** (Klaro): the suite accepts the consent before every scenario (`acceptCookieConsent`); `the cookie consent is not given yet`, `I should see the cookie consent dialog`, `When I accept the cookie consent`, `When I decline the cookie consent`, `When I open the consent settings`, `When I allow the "Matomo" service in the consent settings`, `When I save the consent settings`, `the consent for the "matomo" service should be given`, `the cookie consent should be stored`.
 - **Privacy settings of the site**: `the consent dialog mode should be "notice"`, `When I set the consent dialog mode to "silent"`, `the "Matomo" consent service should be enabled`.
 - **Add-ons and recipes**: `Given the "drupal_cms_forms" recipe is applied` (runs a scenario only where the recipe is applied), `Given I am on the recommended add-ons page`, `the "Forms" add-on should be installed`, `the recommended add-ons should list "AI Assistant"`, `the installed add-ons should match the recipes of the suite`.
 - **Forms** (the Forms recipe): `When I pass the spam protection of the form`, `I should see the form confirmation "Thanks for contacting us!"`, `the "Contact" form should have 1 submission`, `When I clear the submissions of the "Contact" form`.
 - **Editorial tools**: `When I schedule the content to be published on "2031-01-15" at "09:30"`, `the scheduled content should list "Spring campaign"`, `the "Basic" workflow should have the "Draft" state`, `When I add a redirect from "old-address" to "/home"`, `the path "/old-address" should redirect to "/home"`, `When I delete the redirect from "old-address"`.
-- **Site templates**: `Given the site template is "drupal_cms_starter"` (runs a scenario only on a site installed from that template), `the site template should be "..."`, `the site should have at least 1 Canvas page`; `scripts/install-site-template.sh` installs the fixture with any template and recipes.
+- **Site templates**: `Given the site template is "drupal_cms_starter"` (runs a scenario only on a site installed from that template), `the site template should be "..."`, `the site should have at least 1 builder page`; `scripts/install-site-template.sh` installs the fixture with any template and recipes.
+
+A page made with the page builder (the Drupal Canvas module) is a *builder page*; the editor and its parts are *the page builder* (its Library, its Layers, its preview). Up to 2.2.8 these phrases said "Canvas"; see "Renamed phrases" below.
 
 Every step accepts the `I` and `we` forms, and an assertion reads both polarities ("should" and "should not") from one definition. Each step is documented above its definition in `tests/step-definitions/` with five Gherkin examples; `npm run test:examples` checks them.
 
@@ -179,7 +181,7 @@ A scenario that creates content removes it again: a deleted page stays in the tr
 
 - Node.js >= 24
 - A [webship-js](https://www.npmjs.com/package/webship-js) 2.x test project
-- A Drupal CMS 2.x site to test against (any site template; the Canvas steps need the `canvas` module, which the Starter site template installs)
+- A Drupal CMS 2.x site to test against (any site template; the page builder steps need the `canvas` module, which the Starter site template installs)
 
 ## Installation
 
@@ -264,6 +266,16 @@ worldParameters: {
     anonymous:        { name: process.env.DRUPAL_ANONYMOUS_NAME || 'Webship QA', email: process.env.DRUPAL_ANONYMOUS_EMAIL || 'qa@example.com' },
   },
 
+  // How long the steps wait, by kind (milliseconds): a lookup of what should already be there, a
+  // step that acts and waits for its result, a page load or a request. Every wait of the pack, the
+  // core pack and webship-js is one of these; a step returns as soon as what it waits for is there.
+  timeouts: {
+    lookup: parseInt(process.env.WEBSHIP_WAIT_LOOKUP || '5000', 10),
+    step: parseInt(process.env.WEBSHIP_WAIT_STEP || '10000', 10),
+    page: parseInt(process.env.WEBSHIP_WAIT_PAGE || '30000', 10),
+  },
+  editorWait: parseInt(process.env.DRUPAL_EDITOR_WAIT || '90000', 10), // the page builder's boot, publish and upload
+
   minWaitTime: { page: parseInt(process.env.WEBSHIP_PAGE_WAIT || '3000', 10), before_scenario: 0, after_scenario: 0, before_step: 0, after_step: 0 },
 
   selectors: {
@@ -295,7 +307,9 @@ worldParameters: {
 | `ALLOW_THIRD_PARTY_REQUESTS=1` | off | let cross-origin requests through |
 | `KEEP_COOKIE_CONSENT=1` | off | show the cookie consent dialog instead of accepting it up front |
 | `DRUPAL_FORM_TIME_LIMIT` | `5` | the seconds Honeypot wants before a form is submitted (`0` for none) |
-| `WEBSHIP_PAGE_WAIT` | `3000` | the settle budget per page; `8000` is the safer value for the Gin admin and the Canvas editor on a slow runner |
+| `WEBSHIP_WAIT_LOOKUP` / `WEBSHIP_WAIT_STEP` / `WEBSHIP_WAIT_PAGE` | `5000` / `10000` / `30000` | the three wait lengths of every step (`timeouts`); raise them for a slow site, never in a step |
+| `DRUPAL_EDITOR_WAIT` | `90000` | how long the page builder gets to boot, publish or upload (`editorWait`); a step that waits on the editor gets this length instead of the step timeout |
+| `WEBSHIP_PAGE_WAIT` | `3000` | the settle budget per page; `8000` is the safer value for the Gin admin and the page builder on a slow runner |
 | `WEBSHIP_STEP_TIMEOUT` | `45000` | the step timeout (a `timeout` key in cucumber.js is ignored: webship-js sets it when it loads) |
 | `HEADLESS` / `SLOW_MO` | `true` / `300` (`800` when headed) | `playwright.config.ts`; `npm run test:headed` sets `HEADLESS=false` |
 | `CUCUMBER_TAGS` / `FEATURES` | `not @wip and not @auth-setup` / all features | the lane to run, a subset of feature files |
@@ -323,7 +337,7 @@ The named selector steps of webship-js (`Then I see visible <name>`, `Then I don
 | Gin and the top bar | `header bar`, `top bar title`, `top bar status`, `more actions`, `more actions menu`, `sidebar`, `sidebar toggle`, `edit form`, `meta sidebar`, `meta sidebar toggle`, `confirm form`, `sticky form actions`, `sticky save button`, `message item` |
 | Dashboard and add-ons | `dashboard`, `dashboard section`, `add-on` |
 | Forms | `form confirmation`, `spam protection` |
-| Canvas editor | `canvas editor frame`, `canvas preview`, `canvas side menu`, `canvas topbar`, `canvas primary panel`, `canvas contextual panel`, `canvas page data panel`, `canvas page data form`, `canvas component form`, `canvas library button`, `canvas layers button`, `canvas pages button`, `canvas templates button`, `canvas components library`, `canvas patterns library`, `canvas library search`, `canvas page list`, `canvas layer`, `canvas publish button`, `canvas review list` |
+| page builder | `canvas editor frame`, `canvas preview`, `canvas side menu`, `canvas topbar`, `canvas primary panel`, `canvas contextual panel`, `canvas page data panel`, `canvas page data form`, `canvas component form`, `canvas library button`, `canvas layers button`, `canvas pages button`, `canvas templates button`, `canvas components library`, `canvas patterns library`, `canvas library search`, `canvas page list`, `canvas layer`, `canvas publish button`, `canvas review list` |
 | Consent | `cookie consent dialog`, `cookie consent notice`, `cookie consent settings dialog`, `cookie consent accept`, `cookie consent decline`, `cookie consent settings`, `privacy settings link` |
 
 A name you define in `worldParameters.selectors`, or load from `files`, wins over both presets.
@@ -366,7 +380,7 @@ Feature: The Starter site template
     And the "Utility page" content type should exist
     And the front page path should be "/home"
     And the "Main navigation" menu should contain "Home"
-    And the site should have at least 1 Canvas page
+    And the site should have at least 1 builder page
 
   Scenario: The Forms recipe adds the contact form
     Given the "drupal_cms_forms" recipe is applied
@@ -374,7 +388,7 @@ Feature: The Starter site template
     Then I should see the page title "Contact"
 ```
 
-What a template promises is asserted with the core pack's site structure steps (modules, default theme, roles, menus, front page, content types, canonical URLs) and this pack's Canvas steps; `tests/features/site-template-starter.feature`, `site-template-blank.feature` and `recipes.feature` are the models to copy for a template of your own. `Then the site template should be "..."` restates what the suite was told, for the report.
+What a template promises is asserted with the core pack's site structure steps (modules, default theme, roles, menus, front page, content types, canonical URLs) and this pack's page builder steps; `tests/features/site-template-starter.feature`, `site-template-blank.feature` and `recipes.feature` are the models to copy for a template of your own. `Then the site template should be "..."` restates what the suite was told, for the report.
 
 The recipes are the one part the site can confirm: Project Browser lists the add-on recipes of Drupal CMS with their state under "Extend, Recommended add-ons". `Then the "Forms" add-on should be installed` reads that screen, and `Then the installed add-ons should match the recipes of the suite` fails when `DRUPAL_CMS_RECIPES` names a recipe the site does not have, or leaves out one it has.
 
@@ -383,23 +397,23 @@ The recipes are the one part the site can confirm: Project Browser lists the add
 ```gherkin
 Feature: A landing page
 
-  Scenario: An editor builds and publishes a page in Canvas
+  Scenario: An editor builds and publishes a page in the page builder
     Given I am a logged in user with the "admin" user
-    When I add a Canvas page from the Pages listing
-    And I set the Canvas page "Title" to "Landing"
-    And I set the Canvas page "URL alias" to "/landing"
-    And I open the "Components" tab in the Canvas Library
-    And I insert the "Heading" component from the Canvas Library
-    And I set the Canvas component option "Heading" to "Welcome"
-    Then the Canvas preview should show "Welcome"
-    When I publish the Canvas page changes through the editor
-    Then the Canvas editor should show the page as "Published"
-    When I visit the "Landing" Canvas page
+    When I add a builder page from the Pages listing
+    And I set the builder page "Title" to "Landing"
+    And I set the builder page "URL alias" to "/landing"
+    And I open the "Components" tab in the page builder Library
+    And I insert the "Heading" component from the page builder Library
+    And I set the page builder component option "Heading" to "Welcome"
+    Then the page builder preview should show "Welcome"
+    When I publish the page builder changes through the editor
+    Then the page builder should show the page as "Published"
+    When I visit the "Landing" builder page
     Then I should see "Welcome"
     # Leave the site as it was: a deleted page keeps its URL alias in the trash.
-    When I delete the "Landing" Canvas page
-    And I purge "Landing" from the Canvas pages trash
-    Then the Canvas pages trash should not hold "Landing"
+    When I delete the "Landing" builder page
+    And I purge "Landing" from the builder pages trash
+    Then the builder pages trash should not hold "Landing"
 ```
 
 More examples that run: `tests/features/*.feature` in this repository (they ship in the package too, under `node_modules/@webship-js/drupal-cms-steps/tests/features/`).
@@ -453,12 +467,33 @@ Drupal CMS ships modules (Tagify, for one) that load front-end libraries from pu
 | `npm run test:dry` | `--dry-run`: no undefined and no ambiguous step across webship-js, the core pack and this pack; no browser |
 | `npm run test:examples` | No browser: every step carries five `Example #n:` lines that match its own definition and no other, and every feature step resolves to exactly one definition |
 | `npm run test:paths` | No browser: a feature or a scenario named on the command line runs alone (`npx cucumber-js tests/features/home-page.feature`, or `tests/features/home-page.feature:12` for one scenario), and naming none runs the whole suite |
+| `npm run test:phrases` | No browser: every phrase of the last release (`tests/phrases/released.json`) still resolves to exactly one step, the renamed steps exist, and no phrase of the pack names a platform, a module or a theme |
+| `npm run test:must-fail` | Against the site: the scenarios of `tests/must-fail/` fail at their last step with the message they announce, the page and a hint |
 | `npm run test:headed` | The suite in a visible browser |
 | `npm run test:chromium` / `test:firefox` / `test:webkit` | The suite in one browser |
 
 ## Continuous integration
 
-[.github/workflows/test.yml](.github/workflows/test.yml) builds the same Drupal CMS site with DDEV on the GitHub Actions runner, three times: the Starter site template, the Starter site template with the Forms and Search recipes, and the Blank site template. Each lane runs the examples check, the dry run and the suite. The Cucumber reports and the screenshots of failures are kept as build artifacts.
+[.github/workflows/test.yml](.github/workflows/test.yml) builds the same Drupal CMS site with DDEV on the GitHub Actions runner, for Drupal CMS 2.2 and 2.3, three times each: the Starter site template, the Starter site template with the Forms and Search recipes, and the Blank site template, on Node.js 24, and once more on Node.js 26. Each lane runs the examples check, the phrases check, the paths check and the dry run, then the suite twice, compares the site's counts before and after (`tests/seed/counts.sh`: a second green run and the same counts prove the suite leaves the site as it found it), and runs the scenarios that must fail (`npm run test:must-fail`). The Cucumber reports and the screenshots of failures are kept as build artifacts.
+
+## Renamed phrases
+
+In 2.3.0 the page builder's phrases lost the platform's name: "Canvas page" is now "builder page", and "the Canvas editor", "the Canvas Library", "the Canvas Layers", "the Canvas preview" are now "the page builder", "the page builder Library", "the page builder Layers", "the page builder preview". The old phrases still work in 2.3.x and print a warning the first time a run uses one, naming the new phrase; they go in 2.4.0. `npm run test:phrases` proves that every phrase of 2.2.8 still resolves to exactly one step. The full list is the `RENAMED` table of [tests/step-definitions/drupal-cms-deprecated.js](tests/step-definitions/drupal-cms-deprecated.js); the common ones:
+
+| Up to 2.2.8 | From 2.3.0 |
+| --- | --- |
+| `Given there is a new Canvas page "Landing" at "/landing"` | `Given there is a new builder page "Landing" at "/landing"` |
+| `When I open the "Home" Canvas page in the editor` | `When I open the "Home" builder page in the editor` |
+| `Then I should see the Canvas editor` | `Then I should see the page builder` |
+| `When I insert the "Heading" component from the Canvas Library` | `When I insert the "Heading" component from the page builder Library` |
+| `When I set the Canvas component option "Heading" to "Welcome"` | `When I set the page builder component option "Heading" to "Welcome"` |
+| `When I publish the Canvas page changes through the editor` | `When I publish the page builder changes through the editor` |
+| `Then the Canvas preview should show "Welcome"` | `Then the page builder preview should show "Welcome"` |
+| `When I select the "Heading" component in the Canvas Layers` | `When I select the "Heading" component in the page builder Layers` |
+| `When I save the "Heading" component as the Canvas pattern "Page heading"` | `When I save the "Heading" component as the page builder pattern "Page heading"` |
+| `When I delete the "Landing" Canvas page` | `When I delete the "Landing" builder page` |
+| `When I purge "Landing" from the Canvas pages trash` | `When I purge "Landing" from the builder pages trash` |
+| `Then the site should have at least 1 Canvas page` | `Then the site should have at least 1 builder page` |
 
 ## Publishing
 

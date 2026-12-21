@@ -9,9 +9,9 @@
 // the hook that keeps a run free of third-party requests.
 //
 // The other step files of this pack:
-//   ./drupal-canvas.steps.js          Canvas through its authoring API and its Library
-//   ./drupal-canvas-pages.steps.js    the life of a page in the Canvas editor
-//   ./drupal-canvas-library.steps.js  patterns and media in Canvas
+//   ./drupal-canvas.steps.js          the page builder through its authoring API and its Library
+//   ./drupal-canvas-pages.steps.js    the life of a page in the page builder
+//   ./drupal-canvas-library.steps.js  patterns and media in the page builder
 //   ./drupal-cms-trash.steps.js       the trash
 //   ./drupal-cms-consent.steps.js     the cookie consent and the privacy settings
 //   ./drupal-cms-addons.steps.js      the recommended add-ons of Project Browser
@@ -27,7 +27,7 @@
 // assertions come from webship-js.
 
 const { Given, When, Then, Before } = require('@cucumber/cucumber');
-const { friendly } = require('webship-js/tests/step-definitions/webship');
+const { waitBudget } = require('webship-js/tests/step-definitions/webship');
 const {
   WAIT_TIMEOUT,
   supplied,
@@ -36,7 +36,9 @@ const {
   resolveUser,
   loginWithForm,
   sessionStatus,
+  fail,
 } = require('@webship-js/drupal-core-steps/tests/step-definitions/drupal-helpers');
+const { exactText, regionText, waitOrFail } = require('./drupal-cms-helpers');
 
 const SELECTORS = {
   // The Dashboard module's page.
@@ -57,7 +59,7 @@ const SELECTORS = {
  * front and runs stay hermetic. Set `worldParameters.blockThirdPartyRequests`
  * to false in cucumber.js to let them through.
  */
-Before({ order: 10 }, async function () {
+Before(async function () {
   if (this.parameters && this.parameters.blockThirdPartyRequests === false) return;
   let siteHost;
   try {
@@ -92,12 +94,12 @@ Before({ order: 10 }, async function () {
  * Example #5: And we log in with the email address of "admin"
  *
  */
-When(/^(I |we )*log in with the email address of (?:the )?"([^"]*)"(?: user)?$/, async function (pronounCase, handle) {
+When(/^(?:I |we )*log in with the email address of (?:the )?"([^"]*)"(?: user)?$/, async function (handle) {
   const user = resolveUser(this, handle);
   if (!supplied(user.email)) {
-    throw friendly({
-      message: `User "${handle}" has no email address configured.`,
-      hint: 'Add users.<handle>.email to worldParameters in cucumber.js.',
+    throw fail(this, {
+      message: `The account "${handle}" has no email address in worldParameters.users.`,
+      hint: `add users["${handle}"].email to worldParameters in cucumber.js, or log in by name: When I log in as "${handle}"`,
     });
   }
   await loginWithForm(this, user.email, user.password);
@@ -118,7 +120,7 @@ When(/^(I |we )*log in with the email address of (?:the )?"([^"]*)"(?: user)?$/,
  * Example #5: Given on the dashboard
  *
  */
-Given(/^(I am |we are )*on the (?:admin )?dashboard(?: page)?$/, async function (pronounCase) {
+Given(/^(?:I am |we are )*on the (?:admin )?dashboard(?: page)?$/, async function () {
   await navigate(this, '/admin/dashboard');
 });
 
@@ -135,18 +137,14 @@ Given(/^(I am |we are )*on the (?:admin )?dashboard(?: page)?$/, async function 
  * Example #5: Then we should not see the admin dashboard
  *
  */
-Then(/^(I |we )*should( not)* see the (?:admin )?dashboard$/, async function (pronounCase, notCase) {
-  const dashboard = this.page.locator(SELECTORS.dashboard).first();
-  try {
-    await dashboard.waitFor({ state: notCase ? 'hidden' : 'visible', timeout: WAIT_TIMEOUT });
-  } catch (error) {
-    const title = ((await this.page.locator('h1').first().innerText({ timeout: 1000 }).catch(() => '')) || '').trim();
-    throw friendly({
-      message: notCase ? 'The dashboard is on screen, which was not expected.' : 'The dashboard is not on screen.',
-      cause: `${this.page.url()} shows "${title}"`,
-      hint: notCase ? undefined : 'Open it with "I am on the dashboard" as a user who may view it; a refused visitor gets the login form.',
-    });
-  }
+Then(/^(?:I |we )*should( not)* see the (?:admin )?dashboard$/, async function (notCase) {
+  await waitOrFail(this, this.page.locator(SELECTORS.dashboard).first(), notCase ? 'hidden' : 'visible', waitBudget(this, 'page'), {
+    message: notCase ? 'The dashboard is on screen, which was not expected.' : 'The dashboard is not on screen.',
+    found: async () => `the page shows ${await regionText(this.page.locator('h1').first())}`,
+    hint: notCase
+      ? 'leave it first: Given I am on the homepage'
+      : 'open it as a user who may view it, Given I am on the dashboard; a refused visitor gets the login form.',
+  });
 });
 
 /**
@@ -162,12 +160,17 @@ Then(/^(I |we )*should( not)* see the (?:admin )?dashboard$/, async function (pr
  * Example #5: Then I should not see the "Site status" dashboard section
  *
  */
-Then(/^(I |we )*should( not)* see the "([^"]*)" dashboard section$/, async function (pronounCase, notCase, sectionTitle) {
+Then(/^(?:I |we )*should( not)* see the "([^"]*)" dashboard section$/, async function (notCase, sectionTitle) {
   const dashboard = this.page.locator(SELECTORS.dashboard).first();
-  await assertPresence(dashboard, undefined, 'the dashboard (".dashboard")');
-  const escaped = sectionTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const heading = dashboard.locator('h2, h3').filter({ hasText: new RegExp(`^\\s*${escaped}\\s*$`) }).first();
-  await assertPresence(heading, notCase, `the "${sectionTitle}" dashboard section heading`);
+  await assertPresence(dashboard, undefined, 'the dashboard (".dashboard")', {
+    world: this,
+    hint: 'open it first: Given I am on the dashboard',
+  });
+  const heading = dashboard.locator('h2, h3').filter({ hasText: exactText(sectionTitle) }).first();
+  await assertPresence(heading, notCase, `the "${sectionTitle}" dashboard section heading`, {
+    world: this,
+    hint: 'a section a role may not see stays away; use the heading the dashboard shows.',
+  });
 });
 
 // Referenced for completeness by downstream packs; kept exported so a project
